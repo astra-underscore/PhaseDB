@@ -1,0 +1,489 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Phase DB — Console</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="app.css" />
+</head>
+<!-- NOTE: dark-theme is the default. The toggle in the sidebar still flips this class. -->
+<body class="dark-theme">
+  <div class="app-container">
+    <!-- Sidebar -->
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-mark">◐</div>
+        <div class="brand-text">
+          <h1>Phase<span>DB</span></h1>
+          <p class="brand-sub">Console</p>
+        </div>
+      </div>
+
+      <nav class="nav-menu" aria-label="Primary">
+        <button class="nav-item active" data-target="panel-dashboard">
+          <span class="nav-dot"></span>Overview
+        </button>
+        <button class="nav-item" data-target="panel-tables">
+          <span class="nav-dot"></span>Files &amp; Records
+        </button>
+        <button class="nav-item" data-target="panel-query">
+          <span class="nav-dot"></span>ENGLISH Query
+        </button>
+        <button class="nav-item" data-target="panel-history-explorer">
+            <span class="nav-dot"></span>History Explorer
+        </button>
+        <button class="nav-item" data-target="panel-cas">
+          <span class="nav-dot"></span>CAS Store
+        </button>
+        <button class="nav-item" data-target="panel-help">
+          <span class="nav-dot"></span>Reference
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <button class="btn btn-ghost btn-block" id="btn-toggle-theme">Dark Theme</button>
+        <div class="sidebar-meta">
+          <span class="kbd">v0.2.0</span>
+          <p class="status-indicator"><span class="dot online"></span>Connected</p>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main -->
+    <main class="main-content">
+      <!-- ============== OVERVIEW ============== -->
+      <section id="panel-dashboard" class="content-panel active">
+        <header class="panel-header">
+          <div class="panel-title">
+            <span class="eyebrow">Overview</span>
+            <h2>Database Status</h2>
+          </div>
+          <p class="panel-sub">Live storage and content-addressable store metrics for the active database file.</p>
+        </header>
+
+        <div class="stats-grid">
+          <div class="stat-card">
+            <div class="stat-info">
+              <h3>Database file size</h3>
+              <p class="stat-value" id="stat-db-size">—</p>
+              <p class="stat-foot">Single append-only binary</p>
+            </div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-info">
+              <h3>Active files</h3>
+              <p class="stat-value" id="stat-tables-count">—</p>
+              <p class="stat-foot">Includes DICT.&lt;FILE&gt; entries</p>
+            </div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-info">
+              <h3>CAS blobs</h3>
+              <p class="stat-value" id="stat-cas-count">—</p>
+              <p class="stat-foot">SHA-256 addressed objects</p>
+            </div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-info">
+              <h3>CAS total bytes</h3>
+              <p class="stat-value" id="stat-cas-bytes">—</p>
+              <p class="stat-foot">After content deduplication</p>
+            </div>
+          </div>
+        </div>
+
+        <div class="info-grid">
+          <div class="info-card">
+            <h3>Getting started</h3>
+            <ol class="steps">
+              <li><span>1</span><div><b>Create a file</b> from <i>Files &amp; Records</i>. A matching <code>DICT.&lt;name&gt;</code> is created automatically.</div></li>
+              <li><span>2</span><div><b>Define attributes</b> in the DICT file. Use the dictionary editor to set type, index and heading.</div></li>
+              <li><span>3</span><div><b>Add records</b> to the data file. The record editor uses the dictionary for attribute labels.</div></li>
+              <li><span>4</span><div><b>Run ENGLISH queries</b> against any file. Use <code>LIKE "New*"</code>, <code>CONTAINS</code>, <code>AND</code>/<code>OR</code>, and aggregate commands.</div></li>
+              <li><span>5</span><div><b>View version history</b> for any record using the ⏱ button. Deletes create tombstones — all previous versions are preserved.</div></li>
+            </ol>
+          </div>
+          <div class="info-card">
+            <h3>About the model</h3>
+            <p>Phase implements the Pick MultiValue model: <b>items</b> contain <b>attributes</b>, each holding <b>values</b> and nested <b>sub-values</b>. Use <code>,</code> in the record editor to split a single attribute into multiple values; sub-values nest one level deeper.</p>
+            <p>File names and Item IDs are <b>case-insensitive</b> and stored uppercase. Record values are <b>case-preserving</b> — <code>"Chicago"</code> and <code>"CHICAGO"</code> are distinct.</p>
+            <p>Every write creates an immutable version. Deletes are tombstones — previous versions remain accessible via the ⏱ history button. Binary content is stored once in the CAS and referenced by SHA-256 hash.</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============== FILES & RECORDS ============== -->
+      <section id="panel-tables" class="content-panel">
+        <header class="panel-header">
+          <div class="panel-title">
+            <span class="eyebrow">Workbench</span>
+            <h2>Files &amp; Records</h2>
+          </div>
+          <div class="panel-actions">
+            <button class="btn btn-primary" id="btn-new-table">+ New file</button>
+          </div>
+        </header>
+
+        <div class="workbench">
+          <!-- Left: file list -->
+          <aside class="wb-pane wb-pane-list">
+            <div class="wb-pane-head">
+              <h3>Files</h3>
+              <span class="kbd">DATA / DICT</span>
+            </div>
+            <div class="list-group" id="tables-list">
+              <div class="loading-spinner"></div>
+            </div>
+          </aside>
+
+          <!-- Right: records of selected file -->
+          <section class="wb-pane wb-pane-detail" id="records-viewer" style="display: none;">
+            <div class="wb-pane-head viewer-header">
+              <h3 id="current-table-title">Records</h3>
+              <button class="btn btn-secondary btn-sm" id="btn-add-record">+ Add record</button>
+            </div>
+            <!-- record-grid kept as id; styled as a dense item-id list -->
+            <div class="record-grid" id="records-list"></div>
+          </section>
+
+          <section class="wb-pane wb-pane-empty" id="records-empty">
+            <div class="empty-state">
+              <div class="empty-glyph">◧</div>
+              <h4>Select a file</h4>
+              <p>Pick a file on the left to browse its records. <code>DICT.&lt;name&gt;</code> files hold the schema for the matching data file.</p>
+            </div>
+          </section>
+        </div>
+      </section>
+
+      <!-- ============== QUERY ============== -->
+      <section id="panel-query" class="content-panel">
+        <header class="panel-header">
+          <div class="panel-title">
+            <span class="eyebrow">Runner</span>
+            <h2>ENGLISH Query</h2>
+          </div>
+          <p class="panel-sub">Pick-style ENGLISH against any file in the database.</p>
+        </header>
+
+        <div class="query-editor-layout panel">
+          <div class="editor-input-area">
+            <textarea id="query-input" spellcheck="false"></textarea>
+            <div class="query-actions">
+              <button class="btn btn-primary" id="btn-run-query">Run query</button>
+            </div>
+          </div>
+
+          <div class="query-results-area" id="query-results-box" style="display: none;">
+            <div class="results-meta">
+              <h4>Results</h4>
+              <span id="query-runtime" class="badge">0 rows</span>
+            </div>
+            <div class="table-scroll-wrapper">
+              <table id="query-results-table" class="data-table">
+                <thead><tr id="query-table-headers"></tr></thead>
+                <tbody id="query-table-rows"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============== HISTORY EXPLORER ============== -->
+      <section id="panel-history-explorer" class="content-panel">
+        <header class="panel-header">
+          <div class="panel-title">
+            <span class="eyebrow">Audit</span>
+            <h2>History Explorer</h2>
+          </div>
+          <p class="panel-sub">Browse revision history from an exported history blob, or export &amp; explore a live file in one click.</p>
+        </header>
+
+        <!-- Shortcut: export a live file and browse immediately -->
+        <div class="panel" style="margin-bottom:1rem;">
+          <div class="panel-section-head">
+            <h3>Export &amp; Browse</h3>
+            <span class="kbd">one click</span>
+          </div>
+          <p class="subtext" style="margin-bottom:.75rem;">Choose a live file to snapshot its history into the CAS and open it here automatically.</p>
+          <div class="explorer-input-row">
+            <select id="history-file-select" class="input-field" style="flex:1 1 auto;">
+              <option value="" disabled selected>Select a file…</option>
+            </select>
+            <button class="btn btn-primary" id="btn-export-browse">Export &amp; Browse →</button>
+          </div>
+        </div>
+
+        <!-- Manual: paste a known hash -->
+        <div class="panel">
+          <div class="panel-section-head">
+            <h3>Browse by hash</h3>
+            <span class="kbd">EXPORT HISTORY</span>
+          </div>
+          <p class="subtext" style="margin-bottom:.75rem;">Run <code>EXPORT HISTORY &lt;file&gt;</code> in the Query panel to obtain a hash, then paste it here.</p>
+          <div class="explorer-input-row">
+            <input type="text" id="history-hash-input" class="input-field"
+                   placeholder="SHA-256 hash of exported history blob…" spellcheck="false">
+            <button class="btn btn-secondary" id="btn-load-history">Load</button>
+          </div>
+        </div>
+
+        <div id="history-explorer-status" class="subtext" style="padding:6px 0 10px;"></div>
+
+        <div id="history-explorer-content" style="display:none;">
+          <div class="explorer-meta" id="history-explorer-meta"></div>
+          <div class="explorer-body">
+            <div class="explorer-items" id="history-item-list"></div>
+            <div class="explorer-detail" id="history-detail-panel">
+              <div class="explorer-detail-placeholder subtext">
+                Select an item from the list to browse its revision history.
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section id="panel-cas" class="content-panel">
+        <header class="panel-header">
+          <div class="panel-title">
+            <span class="eyebrow">Storage</span>
+            <h2>Content-Addressable Store</h2>
+          </div>
+          <p class="panel-sub">Upload binary content. Each blob is keyed by SHA-256; identical files are stored exactly once.</p>
+        </header>
+
+        <div class="cas-layout">
+          <div class="panel upload-container">
+            <div class="panel-section-head">
+              <h3>Upload</h3>
+              <span class="kbd">SHA-256</span>
+            </div>
+            <div class="dropzone" id="cas-dropzone">
+              <div class="dropzone-text">
+                <p>Drop a file here, or click to browse.</p>
+                <span class="subtext">Files are streamed to the server and hashed in place.</span>
+              </div>
+              <input type="file" id="cas-file-input" />
+            </div>
+            <div id="upload-result" class="upload-alert" style="display: none;">
+              <p><b>Stored.</b> Reference this blob from any record using the hash below.</p>
+              <div class="hash-box">
+                <code id="uploaded-hash"></code>
+                <button class="btn-copy" id="btn-copy-hash" title="Copy hash">Copy</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="panel blobs-list-container">
+            <div class="panel-section-head">
+              <h3>Stored blobs</h3>
+              <span class="kbd">Immutable</span>
+            </div>
+            <div class="table-scroll-wrapper">
+              <table class="data-table cas-table">
+                <thead>
+                  <tr>
+                    <th>SHA-256</th>
+                    <th>Filename</th>
+                    <th>Type</th>
+                    <th>Size</th>
+                    <th>Added</th>
+                    <th>Note</th>
+                    <th class="col-narrow">Actions</th>
+                  </tr>
+                </thead>
+                <tbody id="cas-blobs-table">
+                  <tr><td colspan="7" class="text-center subtext" style="padding: 2rem;">Loading blobs…</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============== REFERENCE ============== -->
+      <section id="panel-help" class="content-panel">
+        <header class="panel-header">
+          <div class="panel-title">
+            <span class="eyebrow">Reference</span>
+            <h2>Documentation</h2>
+          </div>
+          <p class="panel-sub">The Phase DB manual, served from <code>/documentation.md</code>.</p>
+        </header>
+        <div class="panel documentation-panel" id="documentation-content">
+          <div class="loading-spinner"></div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- ============== MODALS ============== -->
+
+  <!-- Create file -->
+  <dialog id="modal-create-table" class="glass-dialog">
+    <div class="dialog-header">
+      <h3>Create file</h3>
+      <button class="btn-close-dialog" type="button">Close</button>
+    </div>
+    <form id="form-create-table" method="dialog" class="dialog-form">
+      <div class="form-group">
+        <label for="new-table-name">File name</label>
+        <input type="text" id="new-table-name" placeholder="e.g. CUSTOMERS" required autocomplete="off" />
+        <span class="subtext">Use uppercase. A matching <code>DICT.&lt;name&gt;</code> file is created automatically.</span>
+      </div>
+      <div class="dialog-footer">
+        <button type="button" class="btn btn-secondary btn-close-dialog">Cancel</button>
+        <button type="submit" class="btn btn-primary">Create file</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Record editor (View / Edit tabs) -->
+  <dialog id="modal-record" class="glass-dialog record-dialog">
+    <div class="dialog-header">
+      <div>
+        <span class="eyebrow">Record</span>
+        <h3 id="record-dialog-title">Record</h3>
+      </div>
+      <button class="btn-close-dialog" type="button">Close</button>
+    </div>
+
+    <div class="tab-headers">
+      <button type="button" class="tab-btn active" id="tab-btn-view">View</button>
+      <button type="button" class="tab-btn" id="tab-btn-edit">Edit</button>
+    </div>
+
+    <!-- View tab: tree of attributes -->
+    <div class="tab-content active" id="tab-content-view">
+      <div class="record-meta-info">
+        <span class="label">Item ID</span>
+        <code id="tree-record-id">—</code>
+      </div>
+      <div class="record-tree-container">
+        <div class="tree-nodes" id="record-tree"></div>
+      </div>
+    </div>
+
+    <!-- Edit tab: spreadsheet-style attribute rows -->
+    <div class="tab-content" id="tab-content-edit">
+      <form id="form-edit-record" class="dialog-form">
+        <div class="form-group">
+          <label for="edit-record-id">Item ID</label>
+          <input type="text" id="edit-record-id" placeholder="e.g. C101" required autocomplete="off" />
+        </div>
+
+        <div class="form-group">
+          <div class="form-group-head">
+            <label>Attributes</label>
+            <span class="subtext">Comma → multi-value &middot; Semicolon → sub-value &middot; <code>blob:&lt;hash&gt;</code> → CAS ref</span>
+          </div>
+
+          <!-- Spreadsheet-like table header for the attribute rows the CLJS renders -->
+          <div class="attr-table">
+            <div class="attr-table-head">
+              <span class="attr-th attr-th-grip" title="Drag to reorder"></span>
+              <span class="attr-th attr-th-num">#</span>
+              <span class="attr-th attr-th-name">Field</span>
+              <span class="attr-th attr-th-val">Value</span>
+              <span class="attr-th attr-th-act"></span>
+            </div>
+            <div id="attributes-edit-list" class="attr-table-body"></div>
+          </div>
+
+          <button type="button" class="btn btn-ghost btn-sm" id="btn-add-edit-attr">+ Add attribute row</button>
+        </div>
+
+        <div class="dialog-footer">
+          <button type="button" class="btn btn-secondary btn-close-dialog">Cancel</button>
+          <button type="submit" class="btn btn-primary">Save record</button>
+        </div>
+      </form>
+    </div>
+  </dialog>
+
+  <!-- Blob preview -->
+  <dialog id="modal-preview" class="glass-dialog preview-dialog">
+    <div class="dialog-header">
+      <h3>Blob preview</h3>
+      <button class="btn-close-dialog" type="button">Close</button>
+    </div>
+    <div class="dialog-body text-center" id="preview-content"></div>
+  </dialog>
+
+  <!-- Dictionary field -->
+  <dialog id="modal-dict" class="glass-dialog dict-dialog">
+    <div class="dialog-header">
+      <div>
+        <span class="eyebrow">Dictionary</span>
+        <h3 id="dict-dialog-title">Dictionary field</h3>
+      </div>
+      <button class="btn-close-dialog" type="button">Close</button>
+    </div>
+
+    <div class="dict-grid">
+      <!-- Left: summary table -->
+      <div class="dict-summary-container" id="dict-summary-container" style="display: none;">
+        <h4>Defined fields</h4>
+        <div class="table-scroll-wrapper">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Field</th>
+                <th>Type</th>
+                <th>Idx</th>
+                <th>Heading</th>
+                <th>Fmt</th>
+              </tr>
+            </thead>
+            <tbody id="dict-summary-body"></tbody>
+          </table>
+        </div>
+        <p class="subtext" style="margin-top:.5rem;">The next attribute index is filled in automatically when you add a new field.</p>
+      </div>
+
+      <!-- Right: form -->
+      <form id="form-dict" class="dialog-form">
+        <div class="form-row">
+          <div class="form-group">
+            <label for="dict-field-id">Field name</label>
+            <input type="text" id="dict-field-id" placeholder="e.g. NAME" required autocomplete="off" />
+          </div>
+          <div class="form-group">
+            <label for="dict-field-type">Type</label>
+            <select id="dict-field-type" required>
+              <option value="A">A — Attribute</option>
+              <option value="S">S — Synonym</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="form-row">
+          <div class="form-group">
+            <label for="dict-field-index">Attribute index <span class="subtext">(auto)</span></label>
+            <input type="number" id="dict-field-index" placeholder="1" min="1" required />
+          </div>
+          <div class="form-group">
+            <label for="dict-field-format">Display format <span class="subtext">(optional)</span></label>
+            <input type="text" id="dict-field-format" placeholder="e.g. 15L or 10R" autocomplete="off" />
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label for="dict-field-heading">Column heading</label>
+          <input type="text" id="dict-field-heading" placeholder="e.g. Customer Name" required autocomplete="off" />
+        </div>
+
+        <div class="dialog-footer">
+          <button type="button" class="btn btn-secondary btn-close-dialog">Cancel</button>
+          <button type="submit" class="btn btn-primary">Save field</button>
+        </div>
+      </form>
+    </div>
+  </dialog>
+
+  <script src="app.js"></script>
+</body>
+</html>
