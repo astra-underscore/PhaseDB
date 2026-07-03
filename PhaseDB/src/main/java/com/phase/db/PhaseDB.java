@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.module.SimpleModule;
 import com.phase.db.model.BlobInfo;
 import com.phase.db.model.BlobMeta;
 import com.phase.db.model.Checkpoint;
+import com.phase.db.model.ChildInfo;
 import com.phase.db.model.GlobalRanges;
 import com.phase.db.model.Revision;
 import com.phase.db.model.Subscript;
@@ -14,7 +15,6 @@ import com.phase.db.model.SubscriptPathKeyDeserializer;
 import com.phase.db.model.SubscriptPathKeySerializer;
 import com.phase.db.model.WalChange;
 import com.phase.db.model.WalCommit;
-
 import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -105,12 +105,12 @@ public class PhaseDB implements Closeable {
     // Constants
     // -----------------------------------------------------------------------
 
-    private static final String MAGIC          = "PHASEDB\u0004";
-    private static final int    MAGIC_LEN      = 8;
-    private static final int    OFFSET_POINTER = 8;
-    private static final int    DATA_START     = 16;
+    private static final String MAGIC = "PHASEDB\u0004";
+    private static final int MAGIC_LEN = 8;
+    private static final int OFFSET_POINTER = 8;
+    private static final int DATA_START = 16;
 
-    private static final byte TYPE_DATA       = 0x01;
+    private static final byte TYPE_DATA = 0x01;
     private static final byte TYPE_WAL_COMMIT = 0x02;
     private static final byte TYPE_CHECKPOINT = 0x03;
 
@@ -120,14 +120,24 @@ public class PhaseDB implements Closeable {
     /**
      * M global-name validity: a {@code ^} sigil (stripped by callers before
      * reaching this layer — see {@link #checkGlobal}) followed by a letter,
-     * then any number of letters/digits. Subscripts have NO such restriction
-     * at this layer — {@link Subscript#of} accepts any string, by design,
-     * since M subscripts are unrestricted strings. The old Pick-style
-     * {@code ID_PAT}/{@code FILE_PAT} record-id regexes are gone; they were a
-     * Pick/ENGLISH convention, not an M one.
+     * then any number of letters/digits/dots (design doc §7.2: dots are
+     * legal, purely cosmetic namespace-organization characters with no
+     * semantic weight). Subscripts have NO such restriction at this layer —
+     * {@link Subscript#of} accepts any string, by design, since M subscripts
+     * are unrestricted strings. The old Pick-style {@code ID_PAT}/{@code
+     * FILE_PAT} record-id regexes are gone; they were a Pick/ENGLISH
+     * convention, not an M one.
+     *
+     * <p>A leading underscore is also legal, reserved for interpreter-
+     * internal storage conventions (design doc §11.3: {@code ^_IDX_<name>},
+     * {@code ^_IDXMETA}), which needs it to be a normal, valid global name
+     * as far as this storage-layer check is concerned even though ordinary
+     * M code is not expected to name its own globals this way.
      */
-    private static final Pattern GLOBAL_PAT = Pattern.compile("^[A-Za-z][A-Za-z0-9.]*$");
-    private static final int     GLOBAL_MAX = 128;
+    private static final Pattern GLOBAL_PAT = Pattern.compile(
+        "^_?[A-Za-z][A-Za-z0-9._]*$"
+    );
+    private static final int GLOBAL_MAX = 128;
 
     private static final ObjectMapper MAPPER = buildMapper();
 
@@ -146,8 +156,14 @@ public class PhaseDB implements Closeable {
     private static ObjectMapper buildMapper() {
         ObjectMapper mapper = new ObjectMapper();
         SimpleModule module = new SimpleModule();
-        module.addKeySerializer(SubscriptPath.class, new SubscriptPathKeySerializer());
-        module.addKeyDeserializer(SubscriptPath.class, new SubscriptPathKeyDeserializer());
+        module.addKeySerializer(
+            SubscriptPath.class,
+            new SubscriptPathKeySerializer()
+        );
+        module.addKeyDeserializer(
+            SubscriptPath.class,
+            new SubscriptPathKeyDeserializer()
+        );
         mapper.registerModule(module);
         return mapper;
     }
@@ -156,21 +172,20 @@ public class PhaseDB implements Closeable {
     // State
     // -----------------------------------------------------------------------
 
-    public final  String           filePath;
-    private       RandomAccessFile raf;       // non-final: vacuum() swaps it after file replace
-    private       Checkpoint       index;          // in-memory current state
-    private       int              commitsSinceCheckpoint = 0;
-    private final Object           lock = new Object();
+    public final String filePath;
+    private RandomAccessFile raf; // non-final: vacuum() swaps it after file replace
+    private Checkpoint index; // in-memory current state
+    private int commitsSinceCheckpoint = 0;
+    private final Object lock = new Object();
 
     /** Advisory, non-recursive {@code LOCK}/{@code UNLOCK} table — design doc §3.7. */
     private final LockTable lockTable = new LockTable();
 
     private PhaseDB(String filePath, RandomAccessFile raf, Checkpoint index) {
         this.filePath = filePath;
-        this.raf      = raf;
-        this.index    = index;
+        this.raf = raf;
+        this.index = index;
     }
-
 
     // -----------------------------------------------------------------------
     // Open / close
@@ -182,7 +197,7 @@ public class PhaseDB implements Closeable {
             if (file.getParentFile() != null) file.getParentFile().mkdirs();
             try (RandomAccessFile init = new RandomAccessFile(file, "rw")) {
                 init.write(MAGIC.getBytes(StandardCharsets.UTF_8));
-                init.writeLong(DATA_START);                  // checkpoint at byte 16
+                init.writeLong(DATA_START); // checkpoint at byte 16
                 byte[] empty = MAPPER.writeValueAsBytes(Checkpoint.empty());
                 init.writeByte(TYPE_CHECKPOINT);
                 init.writeInt(empty.length);
@@ -199,26 +214,30 @@ public class PhaseDB implements Closeable {
                 raf.close();
                 throw new IOException(
                     "Invalid or unsupported database file (expected M76 WAL format 'PHASEDB\\u0004'). " +
-                    "Earlier 'PHASEDB\\u0003' (Pick/ENGLISH record-shaped) and 'PHASEDB\\u0002' " +
-                    "(chain-based) files must be migrated with the standalone conversion tool; " +
-                    "see MIGRATION.md.");
+                        "Earlier 'PHASEDB\\u0003' (Pick/ENGLISH record-shaped) and 'PHASEDB\\u0002' " +
+                        "(chain-based) files must be migrated with the standalone conversion tool; " +
+                        "see MIGRATION.md."
+                );
             }
             long cpOff = raf.readLong();
             Checkpoint cp = readCheckpointAt(raf, cpOff);
 
             // Replay any WAL_COMMIT entries past the checkpoint.
-            long pos    = cpOff + 1 + 4 + checkpointPayloadLen(raf, cpOff);
+            long pos = cpOff + 1 + 4 + checkpointPayloadLen(raf, cpOff);
             long fileLn = raf.length();
             while (pos < fileLn) {
                 EntryHeader h = readHeaderSafe(raf, pos, fileLn);
-                if (h == null) break;                        // torn tail — ignore
+                if (h == null) break; // torn tail — ignore
                 if (h.type == TYPE_WAL_COMMIT) {
                     byte[] body = new byte[h.length];
                     raf.seek(h.payloadOffset);
                     raf.readFully(body);
                     WalCommit wc;
-                    try { wc = MAPPER.readValue(body, WalCommit.class); }
-                    catch (IOException e) { break; }         // corrupt JSON — stop
+                    try {
+                        wc = MAPPER.readValue(body, WalCommit.class);
+                    } catch (IOException e) {
+                        break;
+                    } // corrupt JSON — stop
                     if (!referencedDataValid(wc, fileLn)) break;
                     applyCommit(cp, wc);
                 }
@@ -231,14 +250,17 @@ public class PhaseDB implements Closeable {
         }
     }
 
-    @Override public void close() throws IOException {
+    @Override
+    public void close() throws IOException {
         // A real M process's locks vanish when the process terminates; the
         // calling thread is this engine's stand-in for "process" (see
         // LockTable javadoc), so mirror that here. Locks held by OTHER
         // threads against this same PhaseDB instance are untouched — only
         // the closing thread's own holds are released.
         lockTable.releaseAll(Thread.currentThread());
-        synchronized (lock) { raf.close(); }
+        synchronized (lock) {
+            raf.close();
+        }
     }
 
     // -----------------------------------------------------------------------
@@ -246,32 +268,47 @@ public class PhaseDB implements Closeable {
     // -----------------------------------------------------------------------
 
     private static final class EntryHeader {
-        final byte type; final int length; final long payloadOffset;
-        EntryHeader(byte t, int l, long o) { type = t; length = l; payloadOffset = o; }
+
+        final byte type;
+        final int length;
+        final long payloadOffset;
+
+        EntryHeader(byte t, int l, long o) {
+            type = t;
+            length = l;
+            payloadOffset = o;
+        }
     }
 
     /** WAL commit paired with the byte offset of its entry header (type byte). Used by vacuum(). */
     private record OffsetCommit(long offset, WalCommit commit) {}
 
-    private static EntryHeader readHeaderSafe(RandomAccessFile raf, long off, long fileLn) throws IOException {
+    private static EntryHeader readHeaderSafe(
+        RandomAccessFile raf,
+        long off,
+        long fileLn
+    ) throws IOException {
         if (off + 5 > fileLn) return null;
         raf.seek(off);
         byte t = raf.readByte();
-        int  l = raf.readInt();
+        int l = raf.readInt();
         if (l < 0 || off + 5L + l > fileLn) return null;
         return new EntryHeader(t, l, off + 5);
     }
 
-    private static int checkpointPayloadLen(RandomAccessFile raf, long cpOff) throws IOException {
+    private static int checkpointPayloadLen(RandomAccessFile raf, long cpOff)
+        throws IOException {
         raf.seek(cpOff + 1);
         return raf.readInt();
     }
 
-    private static Checkpoint readCheckpointAt(RandomAccessFile raf, long off) throws IOException {
+    private static Checkpoint readCheckpointAt(RandomAccessFile raf, long off)
+        throws IOException {
         raf.seek(off);
         byte t = raf.readByte();
-        if (t != TYPE_CHECKPOINT)
-            throw new IOException("Checkpoint pointer does not reference a checkpoint entry");
+        if (t != TYPE_CHECKPOINT) throw new IOException(
+            "Checkpoint pointer does not reference a checkpoint entry"
+        );
         int len = raf.readInt();
         byte[] buf = new byte[len];
         raf.readFully(buf);
@@ -288,7 +325,9 @@ public class PhaseDB implements Closeable {
         return off + 5;
     }
 
-    private void fsync() throws IOException { raf.getFD().sync(); }
+    private void fsync() throws IOException {
+        raf.getFD().sync();
+    }
 
     // -----------------------------------------------------------------------
     // Replay helpers
@@ -297,8 +336,11 @@ public class PhaseDB implements Closeable {
     private static boolean referencedDataValid(WalCommit wc, long fileLn) {
         for (WalChange c : wc.changes) {
             if (c.kind != WalChange.Kind.WRITE) continue;
-            if (c.dataOffset < DATA_START || c.dataLength < 0
-                    || c.dataOffset + c.dataLength > fileLn) return false;
+            if (
+                c.dataOffset < DATA_START ||
+                c.dataLength < 0 ||
+                c.dataOffset + c.dataLength > fileLn
+            ) return false;
         }
         return true;
     }
@@ -319,12 +361,26 @@ public class PhaseDB implements Closeable {
         for (WalChange c : wc.changes) {
             NavigableMap<SubscriptPath, Revision> fm = cp.filesFor(c.global);
             switch (c.kind) {
-                case WRITE -> fm.put(c.path(),
-                    new Revision(c.dataOffset, c.dataLength, wc.tx, wc.ts, false));
-                case POINT_KILL -> fm.put(c.path(), Revision.tombstone(wc.tx, wc.ts));
+                case WRITE -> fm.put(
+                    c.path(),
+                    new Revision(
+                        c.dataOffset,
+                        c.dataLength,
+                        wc.tx,
+                        wc.ts,
+                        false
+                    )
+                );
+                case POINT_KILL -> fm.put(
+                    c.path(),
+                    Revision.tombstone(wc.tx, wc.ts)
+                );
                 case SUBTREE_KILL -> {
                     for (String encoded : c.affectedPaths) {
-                        fm.put(SubscriptPathCodec.decode(encoded), Revision.tombstone(wc.tx, wc.ts));
+                        fm.put(
+                            SubscriptPathCodec.decode(encoded),
+                            Revision.tombstone(wc.tx, wc.ts)
+                        );
                     }
                 }
             }
@@ -338,7 +394,9 @@ public class PhaseDB implements Closeable {
 
     /** Force a checkpoint to bound replay cost. Returns the new checkpoint offset. */
     public long checkpoint() throws IOException {
-        synchronized (lock) { return writeCheckpointLocked(); }
+        synchronized (lock) {
+            return writeCheckpointLocked();
+        }
     }
 
     private long writeCheckpointLocked() throws IOException {
@@ -365,24 +423,36 @@ public class PhaseDB implements Closeable {
     // -----------------------------------------------------------------------
 
     /** SET ^GLOBAL(path)=value, as a single-change transaction. */
-    public boolean set(String global, SubscriptPath path, String value, Long expectedTx) throws IOException {
+    public boolean set(
+        String global,
+        SubscriptPath path,
+        String value,
+        Long expectedTx
+    ) throws IOException {
         try (Transaction tx = beginTransaction()) {
             tx.set(global, path, value, expectedTx);
             tx.commit();
             return true;
         }
     }
-    public boolean set(String global, SubscriptPath path, String value) throws IOException {
+
+    public boolean set(String global, SubscriptPath path, String value)
+        throws IOException {
         return set(global, path, value, null);
     }
 
     /** KILL ^GLOBAL(path) where path has no descendants — tombstones exactly that one node. */
-    public boolean pointKill(String global, SubscriptPath path, Long expectedTx) throws IOException {
+    public boolean pointKill(String global, SubscriptPath path, Long expectedTx)
+        throws IOException {
         synchronized (lock) {
             Revision cur = currentRevision(global, path);
             if (cur == null || cur.deleted) return false;
-            if (expectedTx != null && !expectedTx.equals(cur.tx))
-                conflictError(global, path, expectedTx, cur.tx);
+            if (expectedTx != null && !expectedTx.equals(cur.tx)) conflictError(
+                global,
+                path,
+                expectedTx,
+                cur.tx
+            );
         }
         try (Transaction tx = beginTransaction()) {
             tx.pointKill(global, path, expectedTx);
@@ -390,12 +460,15 @@ public class PhaseDB implements Closeable {
             return true;
         }
     }
-    public boolean pointKill(String global, SubscriptPath path) throws IOException {
+
+    public boolean pointKill(String global, SubscriptPath path)
+        throws IOException {
         return pointKill(global, path, null);
     }
 
     /** KILL ^GLOBAL(path) — tombstones path itself and every live descendant. */
-    public int killSubtree(String global, SubscriptPath prefix) throws IOException {
+    public int killSubtree(String global, SubscriptPath prefix)
+        throws IOException {
         try (Transaction tx = beginTransaction()) {
             tx.killSubtree(global, prefix);
             tx.commit();
@@ -427,9 +500,12 @@ public class PhaseDB implements Closeable {
      * release it. Always use in try-with-resources.
      */
     public final class Transaction implements AutoCloseable {
+
         private final List<WalChange> staged = new ArrayList<>();
         /** Deferred subtree-kill intents: global → prefix. Expanded in commit(). */
-        private final List<Map.Entry<String, SubscriptPath>> pendingSubtreeKills = new ArrayList<>();
+        private final List<
+            Map.Entry<String, SubscriptPath>
+        > pendingSubtreeKills = new ArrayList<>();
         // Captured (global, path) → expectedTx for first-writer-wins validation at commit
         private final Map<String, Long> expectations = new LinkedHashMap<>();
         private boolean done = false;
@@ -437,18 +513,29 @@ public class PhaseDB implements Closeable {
 
         private Transaction() {}
 
-        public Transaction set(String global, SubscriptPath path, String value) throws IOException {
+        public Transaction set(String global, SubscriptPath path, String value)
+            throws IOException {
             return set(global, path, value, null);
         }
 
-        public Transaction set(String global, SubscriptPath path, String value, Long expectedTx) throws IOException {
+        public Transaction set(
+            String global,
+            SubscriptPath path,
+            String value,
+            Long expectedTx
+        ) throws IOException {
             ensureOpen();
             checkGlobal(global);
             synchronized (lock) {
                 byte[] bytes = value.getBytes(StandardCharsets.UTF_8);
                 long payloadOff = appendEntry(TYPE_DATA, bytes);
-                staged.add(WalChange.write(global, path, payloadOff, bytes.length));
-                if (expectedTx != null) expectations.put(expectationKey(global, path), expectedTx);
+                staged.add(
+                    WalChange.write(global, path, payloadOff, bytes.length)
+                );
+                if (expectedTx != null) expectations.put(
+                    expectationKey(global, path),
+                    expectedTx
+                );
             }
             return this;
         }
@@ -457,11 +544,18 @@ public class PhaseDB implements Closeable {
             return pointKill(global, path, null);
         }
 
-        public Transaction pointKill(String global, SubscriptPath path, Long expectedTx) {
+        public Transaction pointKill(
+            String global,
+            SubscriptPath path,
+            Long expectedTx
+        ) {
             ensureOpen();
             checkGlobal(global);
             staged.add(WalChange.pointKill(global, path));
-            if (expectedTx != null) expectations.put(expectationKey(global, path), expectedTx);
+            if (expectedTx != null) expectations.put(
+                expectationKey(global, path),
+                expectedTx
+            );
             return this;
         }
 
@@ -490,17 +584,26 @@ public class PhaseDB implements Closeable {
                 // acquisition as the conflict checks and the final apply —
                 // see class javadoc for why this ordering is load-bearing.
                 lastSubtreeKillCount = 0;
-                for (Map.Entry<String, SubscriptPath> intent : pendingSubtreeKills) {
+                for (Map.Entry<
+                    String,
+                    SubscriptPath
+                > intent : pendingSubtreeKills) {
                     String global = intent.getKey();
                     SubscriptPath prefix = intent.getValue();
-                    NavigableMap<SubscriptPath, Revision> fm = index.filesFor(global);
+                    NavigableMap<SubscriptPath, Revision> fm = index.filesFor(
+                        global
+                    );
                     List<SubscriptPath> affected = new ArrayList<>();
-                    for (Map.Entry<SubscriptPath, Revision> e :
-                            GlobalRanges.subtree(fm, prefix).entrySet()) {
+                    for (Map.Entry<
+                        SubscriptPath,
+                        Revision
+                    > e : GlobalRanges.subtree(fm, prefix).entrySet()) {
                         if (e.getValue().isLive()) affected.add(e.getKey());
                     }
                     if (!affected.isEmpty()) {
-                        staged.add(WalChange.subtreeKill(global, prefix, affected));
+                        staged.add(
+                            WalChange.subtreeKill(global, prefix, affected)
+                        );
                         lastSubtreeKillCount += affected.size();
                     }
                 }
@@ -512,36 +615,56 @@ public class PhaseDB implements Closeable {
                     SubscriptPath p = SubscriptPathCodec.decode(parts[1]);
                     Revision cur = currentRevision(parts[0], p);
                     Long curTx = cur == null ? null : cur.tx;
-                    if (!Objects.equals(e.getValue(), curTx))
-                        conflictError(parts[0], p, e.getValue(), curTx);
+                    if (!Objects.equals(e.getValue(), curTx)) conflictError(
+                        parts[0],
+                        p,
+                        e.getValue(),
+                        curTx
+                    );
                 }
 
-                if (staged.isEmpty()) { done = true; return; } // nothing to commit (e.g. kill of an already-absent subtree)
+                if (staged.isEmpty()) {
+                    done = true;
+                    return;
+                } // nothing to commit (e.g. kill of an already-absent subtree)
 
                 long nextTx = index.txId + 1;
-                String ts   = nowIso();
+                String ts = nowIso();
                 WalCommit wc = new WalCommit(nextTx, ts, staged);
-                byte[] body  = MAPPER.writeValueAsBytes(wc);
+                byte[] body = MAPPER.writeValueAsBytes(wc);
                 appendEntry(TYPE_WAL_COMMIT, body);
                 fsync();
                 applyCommit(index, wc);
                 commitsSinceCheckpoint += staged.size();
-                if (commitsSinceCheckpoint >= CHECKPOINT_INTERVAL) writeCheckpointLocked();
+                if (
+                    commitsSinceCheckpoint >= CHECKPOINT_INTERVAL
+                ) writeCheckpointLocked();
                 done = true;
             }
         }
 
         /** Count of paths tombstoned by this transaction's subtree kill(s), valid after {@link #commit()}. */
-        public int lastSubtreeKillCount() { return lastSubtreeKillCount; }
+        public int lastSubtreeKillCount() {
+            return lastSubtreeKillCount;
+        }
 
         /** Discards staged changes. Data entries already appended remain as orphan bytes
          *  (harmless — no WAL commit references them). */
-        public void rollback() { done = true; staged.clear(); pendingSubtreeKills.clear(); }
+        public void rollback() {
+            done = true;
+            staged.clear();
+            pendingSubtreeKills.clear();
+        }
 
-        @Override public void close() { if (!done) rollback(); }
+        @Override
+        public void close() {
+            if (!done) rollback();
+        }
 
         private void ensureOpen() {
-            if (done) throw new IllegalStateException("Transaction already completed");
+            if (done) throw new IllegalStateException(
+                "Transaction already completed"
+            );
         }
     }
 
@@ -570,11 +693,22 @@ public class PhaseDB implements Closeable {
      *                      wait in milliseconds.
      * @return true if acquired before the timeout elapsed.
      */
-    public boolean lockIncrement(String global, SubscriptPath path, Long timeoutMillis) throws InterruptedException {
+    public boolean lockIncrement(
+        String global,
+        SubscriptPath path,
+        Long timeoutMillis
+    ) throws InterruptedException {
         checkGlobal(global);
-        return lockTable.acquire(Thread.currentThread(), global, path, timeoutMillis);
+        return lockTable.acquire(
+            Thread.currentThread(),
+            global,
+            path,
+            timeoutMillis
+        );
     }
-    public boolean lockIncrement(String global, SubscriptPath path) throws InterruptedException {
+
+    public boolean lockIncrement(String global, SubscriptPath path)
+        throws InterruptedException {
         return lockIncrement(global, path, null);
     }
 
@@ -596,10 +730,17 @@ public class PhaseDB implements Closeable {
      *
      * @return true iff every requested path was acquired.
      */
-    public boolean lockExclusive(List<Map.Entry<String, SubscriptPath>> globalsAndPaths, Long timeoutMillis)
-            throws InterruptedException {
-        for (Map.Entry<String, SubscriptPath> p : globalsAndPaths) checkGlobal(p.getKey());
-        return lockTable.lockExclusive(Thread.currentThread(), globalsAndPaths, timeoutMillis);
+    public boolean lockExclusive(
+        List<Map.Entry<String, SubscriptPath>> globalsAndPaths,
+        Long timeoutMillis
+    ) throws InterruptedException {
+        for (Map.Entry<String, SubscriptPath> p : globalsAndPaths)
+            checkGlobal(p.getKey());
+        return lockTable.lockExclusive(
+            Thread.currentThread(),
+            globalsAndPaths,
+            timeoutMillis
+        );
     }
 
     /** {@code LOCK} with no arguments — release every lock the calling thread holds. */
@@ -648,7 +789,8 @@ public class PhaseDB implements Closeable {
             Revision r = currentRevision(global, path);
             if (r == null || r.deleted) return null;
             Map<String, Object> m = new LinkedHashMap<>();
-            m.put("tx", r.tx); m.put("ts", r.ts);
+            m.put("tx", r.tx);
+            m.put("ts", r.ts);
             return m;
         }
     }
@@ -680,8 +822,14 @@ public class PhaseDB implements Closeable {
         }
     }
 
-    private boolean hasLiveDescendant(NavigableMap<SubscriptPath, Revision> fm, SubscriptPath path) {
-        for (Map.Entry<SubscriptPath, Revision> e : GlobalRanges.subtree(fm, path).entrySet()) {
+    private boolean hasLiveDescendant(
+        NavigableMap<SubscriptPath, Revision> fm,
+        SubscriptPath path
+    ) {
+        for (Map.Entry<SubscriptPath, Revision> e : GlobalRanges.subtree(
+            fm,
+            path
+        ).entrySet()) {
             if (e.getKey().equals(path)) continue; // own-value entry, not a descendant
             if (e.getValue().isLive()) return true;
         }
@@ -725,15 +873,21 @@ public class PhaseDB implements Closeable {
             // call silently misbehave.
             SubscriptPath parent = path.parent();
             if (parent == null) throw new IllegalArgumentException(
-                "$ORDER requires a path with at least one subscript; got the root path");
+                "$ORDER requires a path with at least one subscript; got the root path"
+            );
             NavigableMap<SubscriptPath, Revision> fm = index.filesFor(global);
-            NavigableMap<SubscriptPath, Revision> siblingScope = GlobalRanges.immediateChildren(fm, parent);
-            boolean isStartSentinel = path.last() instanceof com.phase.db.model.StringSub ss && ss.s().isEmpty();
+            NavigableMap<SubscriptPath, Revision> siblingScope =
+                GlobalRanges.immediateChildren(fm, parent);
+            boolean isStartSentinel =
+                path.last() instanceof com.phase.db.model.StringSub ss &&
+                ss.s().isEmpty();
             NavigableMap<SubscriptPath, Revision> scanFrom = isStartSentinel
                 ? siblingScope
                 : siblingScope.tailMap(path, false);
             for (Map.Entry<SubscriptPath, Revision> e : scanFrom.entrySet()) {
-                if (e.getValue().isLive() || hasLiveDescendant(fm, e.getKey())) return e.getKey();
+                if (
+                    e.getValue().isLive() || hasLiveDescendant(fm, e.getKey())
+                ) return e.getKey();
             }
             return null;
         }
@@ -741,7 +895,103 @@ public class PhaseDB implements Closeable {
 
     /** Every global name with at least one entry (live or not) in the index. */
     public List<String> listGlobals() {
-        synchronized (lock) { return new ArrayList<>(index.files.keySet()); }
+        synchronized (lock) {
+            return new ArrayList<>(index.files.keySet());
+        }
+    }
+
+    /**
+     * Every live immediate child of {@code path} within {@code global}, in
+     * {@link SubscriptPath} order — the batch counterpart to {@link #order},
+     * which is why it exists: a tree-browsing UI needs to expand one level
+     * of the sparse tree (design doc §3.1) in a single call, not walk it one
+     * sibling at a time via repeated {@code $ORDER} round trips. {@code path}
+     * may be {@link SubscriptPath#ROOT} to list a global's top-level
+     * subscripts.
+     *
+     * <p>Each entry reports the same {@code $DATA}-style liveness a caller
+     * would get from {@link #data} on that child, computed here rather than
+     * via a second call per child (this method already has the subtree scan
+     * open). A child that is only a tombstone with no live descendants
+     * either (i.e. {@code $DATA} would be {@code 0}) is omitted entirely —
+     * there is nothing left to browse to.
+     */
+    public List<ChildInfo> listChildren(String global, SubscriptPath path) {
+        synchronized (lock) {
+            NavigableMap<SubscriptPath, Revision> fm = index.filesFor(global);
+            NavigableMap<SubscriptPath, Revision> children =
+                GlobalRanges.immediateChildren(fm, path);
+            List<ChildInfo> out = new ArrayList<>();
+            for (Map.Entry<SubscriptPath, Revision> e : children.entrySet()) {
+                boolean hasValue = e.getValue().isLive();
+                boolean hasChildren = hasLiveDescendant(fm, e.getKey());
+                if (!hasValue && !hasChildren) continue;
+                out.add(new ChildInfo(e.getKey(), hasValue, hasChildren));
+            }
+            return out;
+        }
+    }
+
+    /**
+     * Live entries in {@code global}, in {@link SubscriptPath} order,
+     * starting strictly after {@code after} — the chunked-scan primitive
+     * secondary-index backfill is built on (design doc §11.4). {@code after}
+     * is {@code null} (or {@link SubscriptPath#ROOT}) to start from the
+     * beginning; passing back the last returned entry's own path as the next
+     * call's {@code after} resumes exactly where the previous chunk left
+     * off, which is what {@code IndexDecl}/{@code REBUILD INDEX} do between
+     * batches (§11.5) — including across a crash, since {@code LAST-PATH} is
+     * persisted precisely so a resumed backfill can call this method with
+     * the same argument a from-scratch one would have reached eventually.
+     *
+     * <p>Deliberately bounded rather than an unbounded iterator: an
+     * unbounded whole-global walk would hold {@link #lock} for the walk's
+     * entire duration, blocking every other reader and writer until it
+     * finished — exactly the failure mode design doc §10.4 addressed for
+     * graph traversal via {@code LIMIT}, here addressed the same way, by
+     * having the caller (backfill's own chunk loop) release and re-acquire
+     * access between calls rather than this method holding it open-ended.
+     *
+     * <p>Tombstoned and sentinel entries are skipped — only genuinely live
+     * values are returned, matching every other read path's ({@code get},
+     * {@code data}, {@code order}) treatment of liveness. Returned in
+     * ascending {@link SubscriptPath} order, the same order the WAL replay
+     * and {@code $ORDER} traversal already rely on, so a caller chunking
+     * through repeated calls sees a stable, non-overlapping, gap-free
+     * sequence across the whole global regardless of how many calls it
+     * takes.
+     *
+     * @param global the global to scan
+     * @param after  resume point, exclusive; {@code null} or {@link SubscriptPath#ROOT} to start from the beginning
+     * @param limit  maximum number of entries to return in this call
+     */
+    public List<Map.Entry<SubscriptPath, String>> scanLive(
+        String global,
+        SubscriptPath after,
+        int limit
+    ) throws IOException {
+        synchronized (lock) {
+            NavigableMap<SubscriptPath, Revision> fm = index.filesFor(global);
+            NavigableMap<SubscriptPath, Revision> scope =
+                after == null || after.equals(SubscriptPath.ROOT)
+                    ? fm
+                    : fm.tailMap(after, false);
+            List<Map.Entry<SubscriptPath, String>> out = new ArrayList<>(
+                Math.min(limit, 64)
+            );
+            for (Map.Entry<SubscriptPath, Revision> e : scope.entrySet()) {
+                if (out.size() >= limit) break;
+                Revision r = e.getValue();
+                if (!r.isLive()) continue; // skip tombstones and truncation sentinels, same as get()/order()
+                out.add(
+                    Map.entry(
+                        e.getKey(),
+                        new String(readDataBytes(r), StandardCharsets.UTF_8)
+                    )
+                );
+            }
+            return out;
+        }
     }
 
     private Revision currentRevision(String global, SubscriptPath path) {
@@ -774,9 +1024,15 @@ public class PhaseDB implements Closeable {
      * from exactly the subtree-range query at commit time — see
      * {@link Transaction#killSubtree}).
      */
-    public List<Map<String, Object>> getHistory(String global, SubscriptPath path) throws IOException {
+    public List<Map<String, Object>> getHistory(
+        String global,
+        SubscriptPath path
+    ) throws IOException {
         synchronized (lock) {
-            long start = index.historyStart.getOrDefault(global, (long) DATA_START);
+            long start = index.historyStart.getOrDefault(
+                global,
+                (long) DATA_START
+            );
             List<Map<String, Object>> out = new ArrayList<>();
 
             Long truncTx = nestedGet(index.truncated, global, path);
@@ -798,7 +1054,10 @@ public class PhaseDB implements Closeable {
                         byte[] buf = new byte[c.dataLength];
                         raf.seek(c.dataOffset);
                         raf.readFully(buf);
-                        entry.put("value", new String(buf, StandardCharsets.UTF_8));
+                        entry.put(
+                            "value",
+                            new String(buf, StandardCharsets.UTF_8)
+                        );
                     }
                     out.add(entry);
                 }
@@ -828,7 +1087,12 @@ public class PhaseDB implements Closeable {
      * undefined concept, used uniformly for "never existed" and "already
      * deleted by then" alike.
      */
-    public String getAsOf(String global, SubscriptPath path, Long asOfTx, Instant asOfTs) throws IOException {
+    public String getAsOf(
+        String global,
+        SubscriptPath path,
+        Long asOfTx,
+        Instant asOfTs
+    ) throws IOException {
         synchronized (lock) {
             WalChange pick = pickAsOf(global, path, asOfTx, asOfTs);
             if (pick == null || pick.isDeleteOfAnyKind()) return null;
@@ -839,22 +1103,35 @@ public class PhaseDB implements Closeable {
         }
     }
 
-    public Map<String, Object> getMetaAsOf(String global, SubscriptPath path,
-                                           Long asOfTx, Instant asOfTs) throws IOException {
+    public Map<String, Object> getMetaAsOf(
+        String global,
+        SubscriptPath path,
+        Long asOfTx,
+        Instant asOfTs
+    ) throws IOException {
         synchronized (lock) {
-            long start = index.historyStart.getOrDefault(global, (long) DATA_START);
-            Long  pickedTx = null; String pickedTs = null; Boolean pickedDel = null;
+            long start = index.historyStart.getOrDefault(
+                global,
+                (long) DATA_START
+            );
+            Long pickedTx = null;
+            String pickedTs = null;
+            Boolean pickedDel = null;
             for (WalCommit wc : scanCommits(start)) {
                 if (!within(wc, asOfTx, asOfTs)) break;
                 for (WalChange c : wc.changes) {
                     if (global.equals(c.global) && changeAffects(c, path)) {
-                        pickedTx = wc.tx; pickedTs = wc.ts; pickedDel = c.isDeleteOfAnyKind();
+                        pickedTx = wc.tx;
+                        pickedTs = wc.ts;
+                        pickedDel = c.isDeleteOfAnyKind();
                     }
                 }
             }
             if (pickedTx == null) return null;
             Map<String, Object> m = new LinkedHashMap<>();
-            m.put("tx", pickedTx); m.put("ts", pickedTs); m.put("deleted", pickedDel);
+            m.put("tx", pickedTx);
+            m.put("ts", pickedTs);
+            m.put("deleted", pickedDel);
             return m;
         }
     }
@@ -868,10 +1145,18 @@ public class PhaseDB implements Closeable {
      * is inherently a replay operation, unlike the live-state primitives in
      * §3.1, which the design doc does not claim otherwise for.
      */
-    public int dataAsOf(String global, SubscriptPath path, Long asOfTx, Instant asOfTs) throws IOException {
+    public int dataAsOf(
+        String global,
+        SubscriptPath path,
+        Long asOfTx,
+        Instant asOfTs
+    ) throws IOException {
         synchronized (lock) {
             Checkpoint scratch = Checkpoint.empty();
-            long start = index.historyStart.getOrDefault(global, (long) DATA_START);
+            long start = index.historyStart.getOrDefault(
+                global,
+                (long) DATA_START
+            );
             for (WalCommit wc : scanCommits(start)) {
                 if (!within(wc, asOfTx, asOfTs)) break;
                 applyCommit(scratch, wc);
@@ -887,13 +1172,19 @@ public class PhaseDB implements Closeable {
         }
     }
 
-    private WalChange pickAsOf(String global, SubscriptPath path, Long asOfTx, Instant asOfTs) throws IOException {
+    private WalChange pickAsOf(
+        String global,
+        SubscriptPath path,
+        Long asOfTx,
+        Instant asOfTs
+    ) throws IOException {
         long start = index.historyStart.getOrDefault(global, (long) DATA_START);
         WalChange picked = null;
         for (WalCommit wc : scanCommits(start)) {
             if (!within(wc, asOfTx, asOfTs)) break;
             for (WalChange c : wc.changes) {
-                if (global.equals(c.global) && changeAffects(c, path)) picked = c;
+                if (global.equals(c.global) && changeAffects(c, path)) picked =
+                    c;
             }
         }
         return picked;
@@ -902,8 +1193,11 @@ public class PhaseDB implements Closeable {
     private static boolean within(WalCommit wc, Long asOfTx, Instant asOfTs) {
         if (asOfTx != null) return wc.tx <= asOfTx;
         if (asOfTs != null) {
-            try { return !Instant.parse(wc.ts).isAfter(asOfTs); }
-            catch (Exception e) { return false; }
+            try {
+                return !Instant.parse(wc.ts).isAfter(asOfTs);
+            } catch (Exception e) {
+                return false;
+            }
         }
         return true;
     }
@@ -920,8 +1214,11 @@ public class PhaseDB implements Closeable {
                 byte[] body = new byte[h.length];
                 raf.seek(h.payloadOffset);
                 raf.readFully(body);
-                try { out.add(MAPPER.readValue(body, WalCommit.class)); }
-                catch (IOException e) { /* skip corrupt */ }
+                try {
+                    out.add(MAPPER.readValue(body, WalCommit.class));
+                } catch (IOException e) {
+                    /* skip corrupt */
+                }
             }
             pos = h.payloadOffset + h.length;
         }
@@ -935,7 +1232,8 @@ public class PhaseDB implements Closeable {
      * ({@code payloadOffset + length}), so any commit whose header offset is ≥
      * {@code historyStart[file]} is still within that file's history window.
      */
-    private List<OffsetCommit> scanCommitsWithOffset(long startOff) throws IOException {
+    private List<OffsetCommit> scanCommitsWithOffset(long startOff)
+        throws IOException {
         List<OffsetCommit> out = new ArrayList<>();
         long fileLn = raf.length();
         long pos = startOff;
@@ -946,8 +1244,16 @@ public class PhaseDB implements Closeable {
                 byte[] body = new byte[h.length];
                 raf.seek(h.payloadOffset);
                 raf.readFully(body);
-                try { out.add(new OffsetCommit(pos, MAPPER.readValue(body, WalCommit.class))); }
-                catch (IOException e) { /* skip corrupt */ }
+                try {
+                    out.add(
+                        new OffsetCommit(
+                            pos,
+                            MAPPER.readValue(body, WalCommit.class)
+                        )
+                    );
+                } catch (IOException e) {
+                    /* skip corrupt */
+                }
             }
             pos = h.payloadOffset + h.length;
         }
@@ -964,13 +1270,20 @@ public class PhaseDB implements Closeable {
      * deletion, but {@code get}/{@code data}/{@code order} no longer see the
      * path.
      */
-    public Map<String, List<SubscriptPath>> compactTombstones(String global) throws IOException {
+    public Map<String, List<SubscriptPath>> compactTombstones(String global)
+        throws IOException {
         synchronized (lock) {
-            List<String> targets = global != null
-                ? List.of(global) : new ArrayList<>(index.files.keySet());
+            List<String> targets =
+                global != null
+                    ? List.of(global)
+                    : new ArrayList<>(index.files.keySet());
             Map<String, List<SubscriptPath>> removed = new LinkedHashMap<>();
             for (String g : targets) {
-                NavigableMap<SubscriptPath, Revision> fm = index.files.getOrDefault(g, Collections.emptyNavigableMap());
+                NavigableMap<SubscriptPath, Revision> fm =
+                    index.files.getOrDefault(
+                        g,
+                        Collections.emptyNavigableMap()
+                    );
                 List<SubscriptPath> dead = new ArrayList<>();
                 for (Map.Entry<SubscriptPath, Revision> e : fm.entrySet()) {
                     if (e.getValue().deleted) dead.add(e.getKey());
@@ -994,13 +1307,19 @@ public class PhaseDB implements Closeable {
      * {@code dropped} and gets a truncation sentinel — the kill touched all
      * of them, same as if each had been an individual {@code POINT_KILL}.
      */
-    public int truncateHistoryBefore(long cutoffTx, String global) throws IOException {
+    public int truncateHistoryBefore(long cutoffTx, String global)
+        throws IOException {
         synchronized (lock) {
-            List<String> targets = global != null
-                ? List.of(global) : new ArrayList<>(index.files.keySet());
+            List<String> targets =
+                global != null
+                    ? List.of(global)
+                    : new ArrayList<>(index.files.keySet());
             int dropped = 0;
             for (String g : targets) {
-                long oldStart = index.historyStart.getOrDefault(g, (long) DATA_START);
+                long oldStart = index.historyStart.getOrDefault(
+                    g,
+                    (long) DATA_START
+                );
                 long fileLn = raf.length();
                 long pos = oldStart;
                 long newStart = oldStart;
@@ -1013,16 +1332,24 @@ public class PhaseDB implements Closeable {
                         raf.seek(h.payloadOffset);
                         raf.readFully(body);
                         WalCommit wc;
-                        try { wc = MAPPER.readValue(body, WalCommit.class); }
-                        catch (IOException e) { break; }
+                        try {
+                            wc = MAPPER.readValue(body, WalCommit.class);
+                        } catch (IOException e) {
+                            break;
+                        }
                         if (wc.tx >= cutoffTx) break;
                         for (WalChange c : wc.changes) {
                             if (!g.equals(c.global)) continue;
                             switch (c.kind) {
-                                case WRITE, POINT_KILL -> { seen.add(c.path()); dropped++; }
+                                case WRITE, POINT_KILL -> {
+                                    seen.add(c.path());
+                                    dropped++;
+                                }
                                 case SUBTREE_KILL -> {
                                     for (String encoded : c.affectedPaths) {
-                                        seen.add(SubscriptPathCodec.decode(encoded));
+                                        seen.add(
+                                            SubscriptPathCodec.decode(encoded)
+                                        );
                                         dropped++;
                                     }
                                 }
@@ -1034,7 +1361,9 @@ public class PhaseDB implements Closeable {
                 }
                 if (newStart != oldStart) {
                     index.historyStart.put(g, newStart);
-                    NavigableMap<SubscriptPath, Long> tmap = index.truncatedFor(g);
+                    NavigableMap<SubscriptPath, Long> tmap = index.truncatedFor(
+                        g
+                    );
                     for (SubscriptPath p : seen) tmap.put(p, cutoffTx);
                 }
             }
@@ -1051,12 +1380,16 @@ public class PhaseDB implements Closeable {
      * is delegated to {@link #truncateHistoryBefore}.  If every commit predates
      * the cutoff all history is truncated (cutoff = txId + 1).
      */
-    public int truncateHistoryBeforeTs(Instant cutoffTs, String global) throws IOException {
+    public int truncateHistoryBeforeTs(Instant cutoffTs, String global)
+        throws IOException {
         synchronized (lock) {
             long cutoffTx = Long.MAX_VALUE;
             for (WalCommit wc : scanCommits(DATA_START)) {
                 try {
-                    if (!Instant.parse(wc.ts).isBefore(cutoffTs)) { cutoffTx = wc.tx; break; }
+                    if (!Instant.parse(wc.ts).isBefore(cutoffTs)) {
+                        cutoffTx = wc.tx;
+                        break;
+                    }
                 } catch (Exception ignored) {}
             }
             if (cutoffTx == Long.MAX_VALUE) cutoffTx = index.txId + 1;
@@ -1120,17 +1453,20 @@ public class PhaseDB implements Closeable {
             java.io.File tmpFile = new java.io.File(tmpPath);
             if (tmpFile.exists()) tmpFile.delete();
 
-            int commitsKept = 0, commitsDropped = 0;
+            int commitsKept = 0,
+                commitsDropped = 0;
 
             // Build the new index incrementally as we re-emit commits.
             Checkpoint newIndex = Checkpoint.empty();
             newIndex.txId = index.txId;
             // Preserve per-(global,path) truncation sentinels.
-            for (Map.Entry<String, NavigableMap<SubscriptPath, Long>> e : index.truncated.entrySet())
+            for (Map.Entry<
+                String,
+                NavigableMap<SubscriptPath, Long>
+            > e : index.truncated.entrySet())
                 newIndex.truncated.put(e.getKey(), new TreeMap<>(e.getValue()));
 
             try (RandomAccessFile tmp = new RandomAccessFile(tmpFile, "rw")) {
-
                 // ── Header ──────────────────────────────────────────────────
                 tmp.write(MAGIC.getBytes(StandardCharsets.UTF_8));
                 tmp.writeLong(DATA_START); // checkpoint pointer — updated last
@@ -1154,7 +1490,10 @@ public class PhaseDB implements Closeable {
                     tmp.writeByte(TYPE_DATA);
                     tmp.writeInt(data.length);
                     tmp.write(data);
-                    newCas.put(e.getKey(), new BlobInfo(entryOff + 5, data.length));
+                    newCas.put(
+                        e.getKey(),
+                        new BlobInfo(entryOff + 5, data.length)
+                    );
                 }
                 newIndex.cas = newCas;
                 newIndex.blobMeta.putAll(index.blobMeta);
@@ -1171,10 +1510,16 @@ public class PhaseDB implements Closeable {
                     // Retain only changes that are within their global's history window.
                     List<WalChange> keptChanges = new ArrayList<>();
                     for (WalChange c : wc.changes) {
-                        long gStart = index.historyStart.getOrDefault(c.global, (long) DATA_START);
+                        long gStart = index.historyStart.getOrDefault(
+                            c.global,
+                            (long) DATA_START
+                        );
                         if (commitOff >= gStart) keptChanges.add(c);
                     }
-                    if (keptChanges.isEmpty()) { commitsDropped++; continue; }
+                    if (keptChanges.isEmpty()) {
+                        commitsDropped++;
+                        continue;
+                    }
 
                     // Re-emit each kept change. WRITE needs a fresh DATA entry with
                     // remapped offsets; POINT_KILL and SUBTREE_KILL carry no data
@@ -1193,7 +1538,14 @@ public class PhaseDB implements Closeable {
                                 tmp.writeByte(TYPE_DATA);
                                 tmp.writeInt(data.length);
                                 tmp.write(data);
-                                newChanges.add(WalChange.write(c.global, c.path(), entryOff + 5, data.length));
+                                newChanges.add(
+                                    WalChange.write(
+                                        c.global,
+                                        c.path(),
+                                        entryOff + 5,
+                                        data.length
+                                    )
+                                );
                             }
                         }
                     }
@@ -1216,13 +1568,21 @@ public class PhaseDB implements Closeable {
                 // it is still live/deleted in the current state.  Copy its data bytes
                 // as an orphan DATA entry and inject the Revision into newIndex
                 // directly so checkpoint-based point reads keep working.
-                for (Map.Entry<String, NavigableMap<SubscriptPath, Revision>> fe : index.files.entrySet()) {
+                for (Map.Entry<
+                    String,
+                    NavigableMap<SubscriptPath, Revision>
+                > fe : index.files.entrySet()) {
                     String g = fe.getKey();
-                    NavigableMap<SubscriptPath, Revision> newFm = newIndex.filesFor(g);
-                    for (Map.Entry<SubscriptPath, Revision> re : fe.getValue().entrySet()) {
+                    NavigableMap<SubscriptPath, Revision> newFm =
+                        newIndex.filesFor(g);
+                    for (Map.Entry<SubscriptPath, Revision> re : fe
+                        .getValue()
+                        .entrySet()) {
                         SubscriptPath path = re.getKey();
-                        Revision      cur  = re.getValue();
-                        if (newFm.containsKey(path) || cur.isSentinel()) continue;
+                        Revision cur = re.getValue();
+                        if (
+                            newFm.containsKey(path) || cur.isSentinel()
+                        ) continue;
                         if (cur.isLive()) {
                             byte[] data = new byte[cur.length];
                             raf.seek(cur.offset);
@@ -1232,7 +1592,16 @@ public class PhaseDB implements Closeable {
                             tmp.writeByte(TYPE_DATA);
                             tmp.writeInt(data.length);
                             tmp.write(data);
-                            newFm.put(path, new Revision(entryOff + 5, data.length, cur.tx, cur.ts, false));
+                            newFm.put(
+                                path,
+                                new Revision(
+                                    entryOff + 5,
+                                    data.length,
+                                    cur.tx,
+                                    cur.ts,
+                                    false
+                                )
+                            );
                         } else {
                             // Tombstone — no data bytes; just preserve the revision marker.
                             newFm.put(path, Revision.tombstone(cur.tx, cur.ts));
@@ -1276,24 +1645,31 @@ public class PhaseDB implements Closeable {
                     .format(Instant.now());
                 backupPath = buildBackupPath(filePath, ts);
                 java.io.File backupFile = new java.io.File(backupPath);
-                if (!origFile.renameTo(backupFile))
-                    throw new IOException("vacuum: could not create backup '" + backupPath + "'");
+                if (!origFile.renameTo(backupFile)) throw new IOException(
+                    "vacuum: could not create backup '" + backupPath + "'"
+                );
             } else {
-                java.io.File sentinel = new java.io.File(filePath + ".pre-vacuum");
+                java.io.File sentinel = new java.io.File(
+                    filePath + ".pre-vacuum"
+                );
                 if (sentinel.exists()) sentinel.delete();
-                if (!origFile.renameTo(sentinel))
-                    throw new IOException("vacuum: could not rename original to .pre-vacuum");
+                if (!origFile.renameTo(sentinel)) throw new IOException(
+                    "vacuum: could not rename original to .pre-vacuum"
+                );
                 if (!tmpFile.renameTo(origFile)) {
                     sentinel.renameTo(origFile); // attempt restore
-                    throw new IOException("vacuum: could not rename temp file to original path");
+                    throw new IOException(
+                        "vacuum: could not rename temp file to original path"
+                    );
                 }
                 sentinel.delete();
             }
 
             if (withBackup) {
                 // tmp → original (backup already completed above)
-                if (!tmpFile.renameTo(origFile))
-                    throw new IOException("vacuum: could not rename temp file to original path");
+                if (!tmpFile.renameTo(origFile)) throw new IOException(
+                    "vacuum: could not rename temp file to original path"
+                );
             }
 
             // Re-open the file handle on the compacted file.
@@ -1303,10 +1679,10 @@ public class PhaseDB implements Closeable {
 
             long sizeAfter = origFile.length();
             Map<String, Object> result = new LinkedHashMap<>();
-            result.put("sizeBefore",     sizeBefore);
-            result.put("sizeAfter",      sizeAfter);
+            result.put("sizeBefore", sizeBefore);
+            result.put("sizeAfter", sizeAfter);
             result.put("bytesReclaimed", sizeBefore - sizeAfter);
-            result.put("commitsKept",    commitsKept);
+            result.put("commitsKept", commitsKept);
             result.put("commitsDropped", commitsDropped);
             if (withBackup) result.put("backupPath", backupPath);
             return result;
@@ -1324,23 +1700,30 @@ public class PhaseDB implements Closeable {
      * </pre>
      */
     private static String buildBackupPath(String filePath, String timestamp) {
-        java.io.File f   = new java.io.File(filePath);
-        String name      = f.getName();
-        String parent    = f.getParent();
+        java.io.File f = new java.io.File(filePath);
+        String name = f.getName();
+        String parent = f.getParent();
 
         int dot = name.lastIndexOf('.');
         String base = dot > 0 ? name.substring(0, dot) : name;
-        String ext  = dot > 0 ? name.substring(dot)    : ".db"; // keep original ext; default .db
+        String ext = dot > 0 ? name.substring(dot) : ".db"; // keep original ext; default .db
 
         String backupName = base + "-" + timestamp + ext;
-        return parent != null ? parent + java.io.File.separator + backupName : backupName;
+        return parent != null
+            ? parent + java.io.File.separator + backupName
+            : backupName;
     }
 
     // -----------------------------------------------------------------------
     // Blob (CAS) API — unchanged contract; blobs ride in TYPE_DATA entries
     // -----------------------------------------------------------------------
 
-    public String writeBlob(byte[] data, String filename, String uploader, String contentType) throws IOException {
+    public String writeBlob(
+        byte[] data,
+        String filename,
+        String uploader,
+        String contentType
+    ) throws IOException {
         synchronized (lock) {
             String hash = sha256Hex(data);
             if (!index.cas.containsKey(hash)) {
@@ -1348,30 +1731,42 @@ public class PhaseDB implements Closeable {
                 index.cas.put(hash, new BlobInfo(off, data.length));
             }
             BlobMeta bm = index.blobMeta.computeIfAbsent(hash, k -> {
-                BlobMeta m = new BlobMeta(); m.firstSeen = nowIso(); return m;
+                BlobMeta m = new BlobMeta();
+                m.firstSeen = nowIso();
+                return m;
             });
             bm.addFilename(filename);
             bm.addUploader(uploader);
             if (bm.size == null) bm.size = (long) data.length;
-            if (bm.contentType == null && contentType != null
-                    && !"application/octet-stream".equals(contentType)) bm.contentType = contentType;
+            if (
+                bm.contentType == null &&
+                contentType != null &&
+                !"application/octet-stream".equals(contentType)
+            ) bm.contentType = contentType;
             bm.lastSeen = nowIso();
             // Blob writes piggyback on the next checkpoint — but for now flush to be safe.
             fsync();
             commitsSinceCheckpoint++;
-            if (commitsSinceCheckpoint >= CHECKPOINT_INTERVAL) writeCheckpointLocked();
+            if (
+                commitsSinceCheckpoint >= CHECKPOINT_INTERVAL
+            ) writeCheckpointLocked();
             return hash;
         }
     }
 
-    public String writeBlob(byte[] data) throws IOException { return writeBlob(data, null, null, null); }
+    public String writeBlob(byte[] data) throws IOException {
+        return writeBlob(data, null, null, null);
+    }
 
     public byte[] readBlob(String hashOrPointer) throws IOException {
         synchronized (lock) {
             String hash = hashOrPointer.startsWith("\u0000BLOB:")
-                ? hashOrPointer.substring(6) : hashOrPointer;
+                ? hashOrPointer.substring(6)
+                : hashOrPointer;
             BlobInfo info = index.cas.get(hash);
-            if (info == null) throw new FileNotFoundException("Blob not found: " + hash);
+            if (info == null) throw new FileNotFoundException(
+                "Blob not found: " + hash
+            );
             byte[] buf = new byte[info.length];
             raf.seek(info.offset);
             raf.readFully(buf);
@@ -1380,7 +1775,9 @@ public class PhaseDB implements Closeable {
     }
 
     public BlobMeta getBlobMeta(String hash) {
-        synchronized (lock) { return index.blobMeta.get(hash); }
+        synchronized (lock) {
+            return index.blobMeta.get(hash);
+        }
     }
 
     public List<Map<String, Object>> listBlobsDetailed() {
@@ -1399,23 +1796,31 @@ public class PhaseDB implements Closeable {
                 row.put("size", bm.size != null ? bm.size : info.length);
                 row.put("note", bm.note != null ? bm.note : "");
                 row.put("first-seen", bm.firstSeen);
-                row.put("last-seen",  bm.lastSeen);
+                row.put("last-seen", bm.lastSeen);
                 out.add(row);
             }
             return out;
         }
     }
 
-    public BlobMeta updateBlobMeta(String hash, Map<String, Object> patch) throws IOException {
+    public BlobMeta updateBlobMeta(String hash, Map<String, Object> patch)
+        throws IOException {
         synchronized (lock) {
             if (!index.cas.containsKey(hash)) return null;
             BlobMeta bm = index.blobMeta.computeIfAbsent(hash, k -> {
-                BlobMeta m = new BlobMeta(); m.firstSeen = nowIso(); return m;
+                BlobMeta m = new BlobMeta();
+                m.firstSeen = nowIso();
+                return m;
             });
-            if (patch.containsKey("note"))        bm.note        = (String) patch.get("note");
-            if (patch.containsKey("contentType")) bm.contentType = (String) patch.get("contentType");
-            if (patch.containsKey("filenames"))   bm.filenames   = castStringList(patch.get("filenames"));
-            if (patch.containsKey("uploaders"))   bm.uploaders   = castStringList(patch.get("uploaders"));
+            if (patch.containsKey("note")) bm.note = (String) patch.get("note");
+            if (patch.containsKey("contentType")) bm.contentType =
+                (String) patch.get("contentType");
+            if (patch.containsKey("filenames")) bm.filenames = castStringList(
+                patch.get("filenames")
+            );
+            if (patch.containsKey("uploaders")) bm.uploaders = castStringList(
+                patch.get("uploaders")
+            );
             bm.lastSeen = nowIso();
             writeCheckpointLocked();
             return bm;
@@ -1433,7 +1838,11 @@ public class PhaseDB implements Closeable {
 
     public Map<String, Object> getCasStats() {
         synchronized (lock) {
-            long total = index.cas.values().stream().mapToLong(b -> b.length).sum();
+            long total = index.cas
+                .values()
+                .stream()
+                .mapToLong(b -> b.length)
+                .sum();
             return Map.of("count", index.cas.size(), "totalBytes", total);
         }
     }
@@ -1445,14 +1854,21 @@ public class PhaseDB implements Closeable {
     public String exportHistory(String global) throws IOException {
         synchronized (lock) {
             // Group history by path
-            Map<String, List<Map<String, Object>>> byPath = new LinkedHashMap<>();
-            NavigableMap<SubscriptPath, Revision> fm = index.files.getOrDefault(global, Collections.emptyNavigableMap());
+            Map<String, List<Map<String, Object>>> byPath =
+                new LinkedHashMap<>();
+            NavigableMap<SubscriptPath, Revision> fm = index.files.getOrDefault(
+                global,
+                Collections.emptyNavigableMap()
+            );
             for (SubscriptPath path : fm.keySet()) {
                 List<Map<String, Object>> hist = getHistory(global, path);
                 byPath.put(path.toString(), hist);
             }
             List<Map<String, Object>> items = new ArrayList<>();
-            for (Map.Entry<String, List<Map<String, Object>>> e : byPath.entrySet()) {
+            for (Map.Entry<
+                String,
+                List<Map<String, Object>>
+            > e : byPath.entrySet()) {
                 Map<String, Object> item = new LinkedHashMap<>();
                 item.put("path", e.getKey());
                 item.put("revisions", e.getValue());
@@ -1463,8 +1879,12 @@ public class PhaseDB implements Closeable {
             payload.put("global", global);
             payload.put("exported-at", nowIso());
             payload.put("items", items);
-            return writeBlob(MAPPER.writeValueAsBytes(payload),
-                "history-" + global + ".json", "phase/export-history", "application/json");
+            return writeBlob(
+                MAPPER.writeValueAsBytes(payload),
+                "history-" + global + ".json",
+                "phase/export-history",
+                "application/json"
+            );
         }
     }
 
@@ -1472,7 +1892,9 @@ public class PhaseDB implements Closeable {
     // Small helpers
     // -----------------------------------------------------------------------
 
-    private static String nowIso() { return Instant.now().toString(); }
+    private static String nowIso() {
+        return Instant.now().toString();
+    }
 
     private static String sha256Hex(byte[] data) {
         try {
@@ -1481,12 +1903,27 @@ public class PhaseDB implements Closeable {
             StringBuilder sb = new StringBuilder(64);
             for (byte b : hash) sb.append(String.format("%02x", b));
             return sb.toString();
-        } catch (Exception e) { throw new RuntimeException(e); }
+        } catch (Exception e) {
+            throw new RuntimeException(e);
+        }
     }
 
-    private static void conflictError(String global, SubscriptPath path, Long expected, Long actual) {
-        throw new IllegalStateException("Write conflict on " + global + path
-            + " (expected tx=" + expected + ", actual tx=" + actual + ")");
+    private static void conflictError(
+        String global,
+        SubscriptPath path,
+        Long expected,
+        Long actual
+    ) {
+        throw new IllegalStateException(
+            "Write conflict on " +
+                global +
+                path +
+                " (expected tx=" +
+                expected +
+                ", actual tx=" +
+                actual +
+                ")"
+        );
     }
 
     /**
@@ -1497,12 +1934,22 @@ public class PhaseDB implements Closeable {
      */
     private static void checkGlobal(String s) {
         if (!validGlobal(s)) throw new IllegalArgumentException(
-            "Invalid global name: " + s + " (must match [A-Za-z][A-Za-z0-9]*, ≤" + GLOBAL_MAX + " bytes)");
+            "Invalid global name: " +
+                s +
+                " (must match _?[A-Za-z][A-Za-z0-9._]*, ≤" +
+                GLOBAL_MAX +
+                " bytes)"
+        );
     }
+
     private static boolean validGlobal(String s) {
         if (s == null) return false;
         byte[] b = s.getBytes(StandardCharsets.UTF_8);
-        return b.length >= 1 && b.length <= GLOBAL_MAX && GLOBAL_PAT.matcher(s).matches();
+        return (
+            b.length >= 1 &&
+            b.length <= GLOBAL_MAX &&
+            GLOBAL_PAT.matcher(s).matches()
+        );
     }
 
     @SuppressWarnings("unchecked")
@@ -1510,7 +1957,11 @@ public class PhaseDB implements Closeable {
         return o instanceof List<?> l ? (List<String>) l : new ArrayList<>();
     }
 
-    private static <K1, K2, V> V nestedGet(Map<K1, ? extends Map<K2, V>> m, K1 k1, K2 k2) {
+    private static <K1, K2, V> V nestedGet(
+        Map<K1, ? extends Map<K2, V>> m,
+        K1 k1,
+        K2 k2
+    ) {
         Map<K2, V> inner = m.get(k1);
         return inner == null ? null : inner.get(k2);
     }

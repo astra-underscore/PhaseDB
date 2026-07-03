@@ -65,7 +65,74 @@ public class Phase1SmokeTest {
         runScript(" SET ^LIST(1)=\"A\",^LIST(2)=\"B\"\n" +
                   " FOR EACH K IN ^LIST DO\n" +
                   ". WRITE K,!");
-        assertEquals("1\n2\n\n", output.toString());
+        // Exactly one WRITE per real subscript (1, 2), then the loop ends
+        // cleanly once $ORDER is exhausted — no extra trailing iteration with
+        // K="" (a bug: closeFinishedBareBlocksThenAdvance/execQuit's loop-
+        // break path used to fall straight through the dotted body's own
+        // line instead of returning control to the governing FOR, silently
+        // running the body one extra time with a stale/empty K).
+        assertEquals("1\n2\n", output.toString());
+    }
+
+    @Test
+    public void testForEachDoesNotReadCollectionWithEmptyKeyAfterLoop() {
+        // Regression test: the loop body here reads ^LIST(K), which used to
+        // throw <UNDEFINED VARIABLE> ^LIST[""] on a phantom extra iteration
+        // after $ORDER was already exhausted (see testForEach's doc above).
+        runScript(" SET ^LIST(1)=\"X\",^LIST(2)=\"Y\"\n" +
+                  " FOR EACH K IN ^LIST DO\n" +
+                  ". WRITE K,\":\",^LIST(K),!\n" +
+                  " WRITE \"done,K=[\",K,\"]\",!");
+        assertEquals("1:X\n2:Y\ndone,K=[]\n", output.toString());
+    }
+
+    @Test
+    public void testNestedForEachDottedBlocks() {
+        // Regression test for the same root cause, nested: a dotted FOR EACH
+        // block whose body is itself another dotted FOR EACH block.
+        runScript(" SET ^A(1)=\"a1\",^A(2)=\"a2\"\n" +
+                  " SET ^B(1)=\"b1\",^B(2)=\"b2\"\n" +
+                  " FOR EACH I IN ^A DO\n" +
+                  ". WRITE \"I=\",I,!\n" +
+                  ". FOR EACH J IN ^B DO\n" +
+                  ".. WRITE \"  J=\",J,!\n" +
+                  " WRITE \"final I=[\",I,\"] J=[\",J,\"]\",!");
+        assertEquals(
+            "I=1\n  J=1\n  J=2\nI=2\n  J=1\n  J=2\nfinal I=[] J=[]\n",
+            output.toString()
+        );
+    }
+
+    @Test
+    public void testClassicForWithExplicitDoEndDo() {
+        // Regression test for a related bug found while fixing the dotted-
+        // block case above. "FOR I=1:1:3 DO" is TWO statements on one line
+        // (For, then a bare Do). With no HANDLE/CATCH clauses inside it,
+        // RoutineBuilder leaves it as an ordinary bare Do closed by a
+        // literal, un-indented END DO (see Section3ConditionsTest's
+        // testCatchInsideForGovernedDoEndDo for the HANDLE/CATCH-bearing
+        // case, which IS rewritten into a HandledBlock). The fix must
+        // recognize this as "explicitly closed," not "dot-depth closed," so
+        // that once the loop is exhausted, execution skips past the real
+        // END DO instead of (as it briefly did) re-entering the loop body
+        // one extra time.
+        runScript(" FOR I=1:1:3 DO\n" +
+                  " WRITE \"I=\",I,!\n" +
+                  " END DO\n" +
+                  " WRITE \"after,I=[\",I,\"]\",!");
+        assertEquals("I=1\nI=2\nI=3\nafter,I=[3]\n", output.toString());
+    }
+
+    @Test
+    public void testForEachWithExplicitDoEndDo() {
+        // Same fix, via FOR EACH's desugared trailing bare Do instead of a
+        // classic FOR's.
+        runScript(" SET ^LIST(1)=\"X\",^LIST(2)=\"Y\"\n" +
+                  " FOR EACH K IN ^LIST DO\n" +
+                  " WRITE K,\":\",^LIST(K),!\n" +
+                  " END DO\n" +
+                  " WRITE \"after,K=[\",K,\"]\",!");
+        assertEquals("1:X\n2:Y\nafter,K=[]\n", output.toString());
     }
 
     @Test

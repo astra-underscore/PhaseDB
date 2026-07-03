@@ -2,7 +2,6 @@ package com.phase.db.lang;
 
 import com.phase.db.model.Subscript;
 import com.phase.db.model.SubscriptPath;
-
 import java.util.*;
 
 /**
@@ -39,6 +38,7 @@ public final class Environment {
 
     /** One local variable's storage: possible own-value plus a subscript tree, mirroring a global's shape. */
     private static final class LocalVar {
+
         final NavigableMap<SubscriptPath, String> values = new TreeMap<>();
     }
 
@@ -89,6 +89,32 @@ public final class Environment {
         for (String n : names) newVar(n);
     }
 
+    /**
+     * Design doc §4.4: bind {@code name} as a by-reference alias into
+     * {@code targetName}'s own storage — not a copy. Both names end up
+     * sharing the exact same {@link LocalVar} object, so a {@code set}/
+     * {@code get}/{@code kill} through either name reads and writes the
+     * same underlying subscript tree, exactly the way real reference
+     * parameters behave. Scoped and un-aliased on frame exit with the
+     * identical push/pop discipline {@link #newVar} already uses — an
+     * aliased entry is just as "stack-scoped, restore to whatever `name`
+     * was before" as an ordinary NEWed one, it merely points elsewhere
+     * while live (this is a real, contained addition, not a change to
+     * Environment's overall model: locals remain a single flat process-wide
+     * pool with NEW's stack-discipline restore as the only lifetime tool).
+     */
+    public void alias(String name, String targetName) {
+        LocalVar saved = locals.get(name);
+        LocalVar target = locals.computeIfAbsent(targetName, k ->
+            new LocalVar()
+        );
+        locals.put(name, target);
+        frameRestores.peek().add(() -> {
+            if (saved == null) locals.remove(name);
+            else locals.put(name, saved);
+        });
+    }
+
     // -----------------------------------------------------------------------
     // Read / write / kill / data / order — bare (no subscripts)
     // -----------------------------------------------------------------------
@@ -98,16 +124,30 @@ public final class Environment {
         return lv != null && lv.values.containsKey(SubscriptPath.ROOT);
     }
 
+    /**
+     * Every currently-live local's bare name (REPL/introspection convenience,
+     * e.g. {@code .vars} — not used by any language-level construct). A name
+     * appears here as soon as it has a bare value and/or any subscripted
+     * value at all, mirroring what {@link #data} would report as non-zero.
+     */
+    public Set<String> names() {
+        return new TreeSet<>(locals.keySet());
+    }
+
     /** Bare read. Throws per M semantics if undefined — callers wanting a safe check should use {@link #data}. */
     public String get(String name) {
         LocalVar lv = locals.get(name);
         String v = lv == null ? null : lv.values.get(SubscriptPath.ROOT);
-        if (v == null) throw new MRuntimeException("<UNDEFINED VARIABLE> " + name);
+        if (v == null) throw new MRuntimeException(
+            "<UNDEFINED VARIABLE> " + name
+        );
         return v;
     }
 
     public void set(String name, String value) {
-        locals.computeIfAbsent(name, k -> new LocalVar()).values.put(SubscriptPath.ROOT, value);
+        locals
+            .computeIfAbsent(name, k -> new LocalVar())
+            .values.put(SubscriptPath.ROOT, value);
     }
 
     public void kill(String name) {
@@ -119,7 +159,9 @@ public final class Environment {
         LocalVar lv = locals.get(name);
         if (lv == null) return 0;
         boolean hasValue = lv.values.containsKey(SubscriptPath.ROOT);
-        boolean hasChildren = lv.values.navigableKeySet().stream()
+        boolean hasChildren = lv.values
+            .navigableKeySet()
+            .stream()
             .anyMatch(p -> !p.equals(SubscriptPath.ROOT));
         if (hasValue && hasChildren) return 11;
         if (hasChildren) return 10;
@@ -139,12 +181,16 @@ public final class Environment {
     public String get(String name, SubscriptPath path) {
         LocalVar lv = locals.get(name);
         String v = lv == null ? null : lv.values.get(path);
-        if (v == null) throw new MRuntimeException("<UNDEFINED VARIABLE> " + name + path);
+        if (v == null) throw new MRuntimeException(
+            "<UNDEFINED VARIABLE> " + name + path
+        );
         return v;
     }
 
     public void set(String name, SubscriptPath path, String value) {
-        locals.computeIfAbsent(name, k -> new LocalVar()).values.put(path, value);
+        locals
+            .computeIfAbsent(name, k -> new LocalVar())
+            .values.put(path, value);
     }
 
     /** Point-kill: remove exactly this path's own value, leaving descendants untouched. */
@@ -164,8 +210,13 @@ public final class Environment {
         LocalVar lv = locals.get(name);
         if (lv == null) return 0;
         boolean hasValue = lv.values.containsKey(path);
-        boolean hasChildren = com.phase.db.model.GlobalRanges.subtree(lv.values, path)
-            .keySet().stream().anyMatch(p -> !p.equals(path));
+        boolean hasChildren = com.phase.db.model.GlobalRanges.subtree(
+            lv.values,
+            path
+        )
+            .keySet()
+            .stream()
+            .anyMatch(p -> !p.equals(path));
         if (hasValue && hasChildren) return 11;
         if (hasChildren) return 10;
         if (hasValue) return 1;
@@ -184,12 +235,19 @@ public final class Environment {
      */
     public SubscriptPath order(String name, SubscriptPath path) {
         SubscriptPath parent = path.parent();
-        if (parent == null) throw new MRuntimeException("<SUBSCRIPT> $ORDER requires a subscripted local");
+        if (parent == null) throw new MRuntimeException(
+            "<SUBSCRIPT> $ORDER requires a subscripted local"
+        );
         LocalVar lv = locals.get(name);
         if (lv == null) return null;
         NavigableMap<SubscriptPath, String> siblingScope =
-            com.phase.db.model.GlobalRanges.immediateChildren(lv.values, parent);
-        boolean isStartSentinel = path.last() instanceof com.phase.db.model.StringSub ss && ss.s().isEmpty();
+            com.phase.db.model.GlobalRanges.immediateChildren(
+                lv.values,
+                parent
+            );
+        boolean isStartSentinel =
+            path.last() instanceof com.phase.db.model.StringSub ss &&
+            ss.s().isEmpty();
         NavigableMap<SubscriptPath, String> scanFrom = isStartSentinel
             ? siblingScope
             : siblingScope.tailMap(path, false);

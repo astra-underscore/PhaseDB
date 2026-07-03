@@ -88,10 +88,10 @@ Common Lisp's condition system solves this by separating "signal that something 
 DO
     SET ^ORDERS(id,"STATUS") = "SHIPPED"
 HANDLE <CONFLICT> AS c
-    WRITE "conflict on ", c.global, c.path, " retrying with tx ", c.actualTx, !
-    RETRY WITH expectedTx = c.actualTx
+    WRITE "conflict on ", c("global"), c("path"), " retrying with tx ", c("actualTx"), !
+    RETRY WITH expectedTx = c("actualTx")
 CATCH <ANYTHING> AS e
-    WRITE "unrecoverable: ", e.message, !
+    WRITE "unrecoverable: ", e("message"), !
 END DO
 ```
 
@@ -129,13 +129,17 @@ No continuations, no re-entrant handler execution, no change to how Java's own c
 
 ### 3.4 Condition fields and typed access
 
-A signaled condition's bound fields are exposed to the handler body as `c.fieldName` syntax. This is sugar over a small locally-scoped bag of name-to-string bindings, `NEW`-scoped to the handler body automatically, mechanically no different from how `Expr.LocalIndex` already resolves a subscripted local. `CONDITION` declarations are collected once, plausibly by a small new `ConditionRegistry` populated the same way `RoutineBuilder.build` already collects the `tags` map, so that `SIGNAL <NAME>(...)` can be checked against the declared field list rather than silently accepting a typo'd field name.
+A signaled condition's bound fields are exposed to the handler body as `c("fieldName")` function-call syntax, not dotted `c.fieldName` access. This was a deliberate choice made during implementation: Phase has no other dotted-member-access grammar anywhere (`NAMESPACE`'s dotted names in Section 7 are qualified tag/global names, a lexical convention, not a runtime field-access operator), so introducing dot access solely for condition fields would add a one-off grammar rule for a single narrow case rather than reusing a shape the language already has. Function-call-style access is sugar over a small locally-scoped bag of name-to-string bindings, `NEW`-scoped to the handler body automatically, mechanically no different from how `Expr.LocalIndex` already resolves a subscripted local, just spelled with parentheses instead of a dot. `CONDITION` declarations are collected once, by a small new `ConditionRegistry` populated the same way `RoutineBuilder.build` already collects the `tags` map, so that `SIGNAL <NAME>(...)` can be checked against the declared field list rather than silently accepting a typo'd field name.
+
+Every built-in condition (the full table in 3.6, plus `<TRAVERSAL-LIMIT>` from Section 10.4) is pre-registered into `ConditionRegistry` with its real field list at interpreter startup, rather than left unregistered and exempted from validation. This matters for a reason beyond consistency: if built-ins were exempt rather than pre-registered, nothing would stop a routine from declaring its own `CONDITION <CONFLICT>(foo, bar)` with a field list that has nothing to do with what `PhaseDB.Transaction.commit()` actually signals, silently shadowing the real contract with no error anywhere, since an exempt name is never checked against anything. Pre-registration closes that hole by making every built-in condition name reserved: a routine attempting to declare its own `CONDITION <CONFLICT>(...)` fails at build time (`<SYNTAX> <CONFLICT> is a reserved condition name`), and every `SIGNAL <CONFLICT>(...)` call site, built-in or user code alike, is checked against the one real, interpreter-owned field list rather than going unchecked.
 
 ### 3.5 Escape and the unwind fallback
 
 `SIGNAL` for a condition with no matching `HANDLE`/`CATCH` anywhere in the current call stack propagates outward exactly like `MRuntimeException` does today: it is, in fact, promoted into an `MRuntimeException`-shaped halt once it escapes the routine entirely. This is what makes the mechanism strictly additive rather than a rewrite. Every code path that does not opt into `HANDLE`/`CATCH` behaves exactly as it does today.
 
 ### 3.6 What Phase's built-in conditions replace
+
+This table is the exact, complete list of condition names pre-registered into `ConditionRegistry` at interpreter startup, per 3.4; `<TRAVERSAL-LIMIT>` (Section 10.4) is a fifth entry, added when graph traversal was designed, and follows the identical pre-registration rule.
 
 | Today | Becomes |
 |---|---|
@@ -181,6 +185,8 @@ SET total, tax = CALL TOTAL(myOrders, 0.19)
 ```
 
 `RETURN expr, expr, ...` is a first-class multi-value alternative to bare `QUIT`, resolved at the call site by destructuring against the target list on the left of `SET`. A return arity mismatch (a `CALL` producing one value assigned to two targets, or vice versa) is a parse/runtime error, `<SYNTAX> CALL returned 1 value, 2 targets expected`, rather than silently padding with undefined values. This follows the same instinct already visible elsewhere in the codebase (`sealed` interface exhaustiveness, `Stmt.Kill`'s explicit refusal to guess subtree-vs-point-kill) of failing loudly on a shape mismatch rather than quietly guessing.
+
+**AST shape, as implemented.** `SET total, tax = CALL TOTAL(...)` is its own `Stmt.CallAssign(List<Expr> targets, Expr.Call call, Expr postcondition)` node, distinct from ordinary `Stmt.Set`, because its right-hand side is always exactly one `Expr.Call` evaluated once and fanned out positionally across every target, whereas `Set`'s targets are independent `target=value` pairs, each with its own right-hand side. `Parser.parseSet` disambiguates the two forms with a speculative parse, since both share the same leading `target(,target)*` shape up to the `=`. `Expr.Call` itself, used in ordinary expression position (not as a `CallAssign` right-hand side), yields only the first value a callee returns; the full multi-value list only ever gets destructured at a `CallAssign` site, since an ordinary expression context, a single arithmetic slot, a `WRITE` argument, has nowhere to put more than one value. This is a sharper resolution of what this section originally left implicit and is the authoritative shape going forward.
 
 ### 4.3 Named parameters
 
@@ -310,9 +316,15 @@ Mechanically, a path-shape clause compiles to a sequence of `SubscriptPath.depth
 
 `EVALUATE` is deliberately scoped to destructuring a path value already in hand. It does not drive traversal and does not query storage on its own; anything query-shaped (walking a global, joining across records, filtering by predicate across many paths) is a job for a real query surface, not for this construct, should Phase ever build one. This boundary is stated explicitly so `EVALUATE` does not grow into a second, weaker query language by accretion.
 
+**Implementation status: deferred.** Building this surfaced a real gap this section did not anticipate: every `Expr` in Phase evaluates to a plain `String`, per `MValue`'s everything-is-a-string invariant, and nothing in the expression model has a notion of "a path value" for a path-shape `WHEN` clause to destructure in the first place. This is not a parser or interpreter-dispatch problem to solve locally inside `EVALUATE`; it is the same foundational question already on record in Section 8.5 and Section 14 (does Phase ever want a value kind beyond plain strings, and if so, what does that do to `MValue`'s core invariant). Path-shape `WHEN` clauses are therefore deferred alongside list/array literals and true closures, to be resolved together in one dedicated values-model design pass rather than settled as a side effect of building `EVALUATE`. The `Stmt.Evaluate` AST already reserves a `WhenTest` shape for this (see 6.4), so no rework is needed once that question is answered; the switch, condition-chain, and `ALSO` tuple-matching modes from 6.2 are unaffected and are the current, complete, implemented scope of `EVALUATE`.
+
 ### 6.4 Implementation shape
 
-One `Stmt.Evaluate` node, holding a list of subject expressions and a list of `WhenClause` records, each clause holding one test per subject (literal value, range/comparison, `ANY`, `OTHER`, or a path-shape pattern) plus an optional guard and a body. `Interpreter` gains one new `execEvaluate` dispatch case alongside the existing `execIf`/`execFor`/etc., evaluating subjects once, then testing each `WHEN` clause in order and running the first matching body, falling through to `OTHER` (or falling through with no effect, if no `OTHER` clause is present and nothing matches, matching COBOL's own permissive behavior here rather than erroring).
+`Stmt.Evaluate(List<Expr> subjects, List<WhenClause> clauses, Expr postcondition)` holds subjects and clauses directly rather than as line-index references, since a `WHEN` clause's body is a single statement (the rest of its own line), not a multi-line body needing the line-index-reference scheme `HANDLE`/`CATCH` blocks need (Section 3.3); folding everything into one node is both simpler here and what this shape asks for. Each `WhenClause(boolean isOther, List<WhenTest> tests, Expr guard, Statement body)` holds either the catch-all `WHEN OTHER` (`isOther = true`, tests ignored) or exactly one `WhenTest` per subject, ALSO-joined at parse time, plus the optional `WHERE` guard.
+
+`WhenTest` is a three-case sealed interface, and all three of COBOL's modes from 6.2 reduce to it uniformly: `ValueTest(Expr value)` (equality; condition-chain mode's `WHEN price > 1000` also goes through this case, since the subject `TRUE` evaluates to `"1"` and the comparison expression's own boolean result is what gets equality-tested against it, with no special-casing needed for that mode), `CompareTest(boolean negate, Token.Type op, Expr value)` (a bare leading relational operator applied directly against the subject, e.g. `ALSO`-mode's `> 500`), and `AnyTest()` (the `ANY` wildcard, always matches). A fourth case for path-shape patterns is deliberately not present yet, per the implementation-status note in 6.3.
+
+`Interpreter` gains one new `execEvaluate` dispatch case alongside the existing `execIf`/`execFor`/etc., evaluating subjects once, then testing each `WHEN` clause in order and running the first matching body, falling through to `OTHER` (or falling through with no effect, if no `OTHER` clause is present and nothing matches, matching COBOL's own permissive behavior here rather than erroring). `RoutineBuilder` resolves the flat `EvaluateHeader`/`WhenClauseLine`/`EndEvaluate` marker lines into one `Evaluate` node, mirroring how `HandledBlock` is resolved from its own flat marker lines (Section 3.3).
 
 ---
 
@@ -484,12 +496,171 @@ and the original `FormulaField("&A")` parameter reference becomes an ordinary `E
 
 ---
 
-## 10. Explicitly rejected
+## 10. Directed graph operations: `EDGE`, `PATH`, `SHORTEST`
+
+**Priority: medium. Touches:** `Stmt.java` (`EdgeCreate`, `EdgeDelete`), `Expr.java` (new `PathQuery`), `Parser.java`, `Interpreter.java`, no `PhaseDB`/WAL/`Checkpoint` changes.
+
+### 10.1 What a graph edge is, under this storage model
+
+The load-bearing decision for this whole section: a graph edge is not a new storage primitive. It is an ordinary global write, using the same node-duality and `SubscriptPath` machinery every other part of this document is built on:
+
+```
+^GRAPH(graphName, "EDGES", src, dst) = weight
+```
+
+Enumerating `src`'s outbound edges is an ordinary immediate-children walk (`GlobalRanges.immediateChildren`, the same primitive `$ORDER` and Section 6's path-shape `EVALUATE` clauses already use) over `^GRAPH(graphName,"EDGES",src)`. Deleting an edge is an ordinary point-kill. Time travel is not a separate feature graph operations need to earn; it falls out for free because a graph reference is a real `Expr.GlobalRef`, and `Expr.GlobalRef.asOf` already exists.
+
+This mirrors the reasoning in Section 7.3 against semantic namespace isolation almost exactly: a first-class storage primitive (its own `WalChange.Kind`, its own `Checkpoint` field, an in-memory adjacency cache) would be solving a performance or capability problem that has not been demonstrated to exist yet, at real and ongoing cost to the on-disk format. If graph workloads later prove this insufficient, that is a storage-engine design pass in its own right, not something to pre-build speculatively here.
+
+Edges are strictly directed. `EDGE FROM A TO B` does not imply or create a reverse edge `B` to `A`; a caller wanting a bidirectional relationship writes both edges explicitly.
+
+### 10.2 Syntax
+
+```
+EDGE FROM ^GRAPH("supplyChain","A") TO "B" WEIGHT 4.2
+EDGE DELETE ^GRAPH("supplyChain","A") TO "B"
+
+SET route    = PATH FROM ^GRAPH("supplyChain","A") TO "D"
+SET shortest = SHORTEST FROM ^GRAPH("supplyChain","A") TO "D" LIMIT 500
+```
+
+`EDGE FROM`/`EDGE DELETE` take a real `^GRAPH(...)` global reference rather than a bare graph-name string, with the edge's source vertex as that reference's final subscript. This is a deliberate choice, consistent with Section 7.4's stance that Phase never invents a second, parallel way to name something the language can already name: a graph reference is a global reference, full stop, and `EDGE FROM ^[tx]GRAPH(...)` composes with time-travel bracket syntax with zero new parsing work, exactly as an ordinary `SET ^[tx]ORDERS(...)` does today.
+
+`PATH FROM ... TO ...` and `SHORTEST FROM ... TO ...` are expression-position, not statement-position, following the same reasoning as `CALL` in Section 4.2: a construct that produces a value belongs in expression position, usable inline in `SET`, `WRITE`, or anywhere else an expression is legal, rather than forced through a statement that writes into one fixed local variable name. Both evaluate to a comma-separated vertex-list string, consistent with the everything-is-a-string model; an empty string means no path was found, which composes with existing `IF 'x` / `$DATA`-style truthiness checks with no new sentinel value needed.
+
+`PATH` and `SHORTEST` are two separate keywords rather than one construct that silently changes behavior depending on whether edge weights happen to be populated, for the same reason `DO` and `CALL` were split in Section 4.2: two constructs that look similar but commit to genuinely different semantics should say so at the call site, not leave the reader to infer which algorithm actually ran from data they cannot see.
+
+### 10.3 Algorithms
+
+**`PATH FROM ... TO ...`** runs ordinary queue-based BFS: a visited set keyed by vertex string, each expansion reading a vertex's outbound edges via the immediate-children walk described in 10.1. Edge weight is not consulted at all; the first path BFS finds is definitionally fewest-hops, which is the entire contract this keyword makes.
+
+**`SHORTEST FROM ... TO ...`** runs Dijkstra: a priority queue keyed on accumulated weight, the same per-vertex adjacency read as BFS on each pop, edge weight read via `MValue.toBigDecimal` (so a malformed or missing weight coerces to zero under existing numeric-coercion rules, rather than opening a second error path specific to graph weights), and a predecessor map to reconstruct the path once the destination is popped.
+
+Both algorithms read directly against `PhaseDB` (or the active `PhaseDB.Transaction`, if invoked inside a `TRANSACTION` block, routed through the same transaction stack described in Section 5.3) at whatever tx or timestamp the graph reference's `asOf` resolves to. Neither copies the graph into an in-memory snapshot first; respecting `AS OF` means the traversal must see the graph exactly as it existed at that point, not a materialized approximation of it.
+
+### 10.4 Traversal limits, and why this connects back to Section 3
+
+A traversal runs synchronously inside the interpreter, with no async or cancellation mechanism available if it runs long. An unbounded or cyclic graph, or simply a bad query, would otherwise be able to hang the interpreter indefinitely. Both `PATH` and `SHORTEST` therefore take an optional `LIMIT expr` (nodes-visited cap; unspecified defaults to a fixed constant, high enough not to bother legitimate use, low enough to bound a runaway call):
+
+```
+SET route = PATH FROM ^GRAPH("supplyChain","A") TO "D" LIMIT 500
+```
+
+Exceeding the limit is not a raw unconditional halt. It signals through the exact mechanism Section 3 already built:
+
+```
+CONDITION <TRAVERSAL-LIMIT> (graphName, src, dst, limit, visited)
+```
+
+`visited` (the count actually reached before the cap was hit) is included since it costs nothing extra, the traversal loop already tracks it, and it is genuinely useful data for a handler that wants to log or report on the failure. This keeps graph traversal from needing a bespoke error-handling story of its own; it is simply one more condition type alongside `<CONFLICT>`, `<UNDEFINED>`, `<DIVIDE-BY-ZERO>`, and `<LOCK-TIMEOUT>` from Section 3.6, catchable by an enclosing `HANDLE`/`CATCH` in exactly the same way.
+
+### 10.5 AST shape
+
+```java
+// Expr.java
+record PathQuery(Expr.GlobalRef graphRef, Expr dst, boolean shortest, Expr limit) implements Expr {}
+```
+
+One node, not two, since `PATH` and `SHORTEST` differ only in which algorithm `Interpreter.eval` dispatches to, not in shape; `limit` is null for "use the default," consistent with how `Stmt.For`'s `increment`/`stop` already use null for "not specified."
+
+```java
+// Stmt.java
+record EdgeCreate(Expr.GlobalRef graphRef, Expr dst, Expr weight) implements Statement {
+    public Expr postcondition() { return null; }
+}
+record EdgeDelete(Expr.GlobalRef graphRef, Expr dst) implements Statement {
+    public Expr postcondition() { return null; }
+}
+```
+
+`graphRef` already carries the source vertex as its final subscript, so no separate `src` field is needed. `EdgeCreate` appends `"EDGES"`, `dst` onto `graphRef`'s path and calls the exact same `assign()` path an ordinary `SET ^GRAPH(...)=...` would use; `EdgeDelete` calls the exact same `killOne()`/point-kill path an ordinary `KILL ^GRAPH(...)` would use. No new `PhaseDB` method and no new `Interpreter` primitive beyond path-building is introduced anywhere in this section; that is the entire point of treating graph operations as sugar rather than as a subsystem.
+
+---
+
+## 11. Secondary indexes: `INDEX ON`, `REBUILD INDEX`, `$INDEXLOOKUP`
+
+**Priority: medium, higher implementation risk than any section before it. Touches:** `Stmt.java` (`IndexDecl`), `Interpreter.java` (`assign`/`killOne` gain index-aware write staging), `Parser.java`, a small new reserved-global convention (`^_IDX_<name>`, `^_IDXMETA`), no WAL format change (reuses `WalCommit`'s existing multi-`WalChange` atomicity).
+
+### 11.1 Why this section is a different kind of feature than everything before it
+
+Every feature designed so far, transactions, `EVALUATE`, namespaces, graph operations, is either read-only sugar or a pure wrapper around an existing write path: the person writes ordinary `SET`/`KILL` (or something that compiles straight down to it), and nothing invisible happens on top. A secondary index breaks that pattern deliberately: once `^ORDERS(*,"STATUS")` is indexed, an ordinary `SET ^ORDERS(id,"STATUS")="SHIPPED"`, with no special syntax at the call site at all, now has to also write into the index behind the scenes. That is real, load-bearing, invisible behavior attached to a plain `SET`, and it deserves to be called out plainly rather than described as more sugar, because it is not: it is the first feature in this document that changes what an ordinary write statement actually does.
+
+### 11.2 Atomicity: reusing `WalCommit`, not inventing a new primitive
+
+The requirement that index maintenance be atomic with the primary write does not need a new WAL entry kind. `WalCommit` already bundles a `List<WalChange>` into one atomically-written unit; an indexed write simply stages two `WalChange`s (the primary write, and the index entry) into the same transaction before it commits, exactly the same shape `PhaseDB.Transaction` already provides for an explicit multi-statement `TRANSACTION` block (Section 5.3). `Interpreter.assign()` and `killOne()` gain one additional check: if the global being written has a registered, `READY` index covering the subscript position being written, stage a second `WalChange` targeting `^_IDX_<indexName>(value, primaryKey...)` (or its removal, for a `KILL`) into the same transaction as the primary write, before that transaction's `commit()` is called.
+
+This has a consequence worth stating explicitly rather than glossing over: **a bare `SET`/`KILL` against an indexed global, entirely outside any explicit `TRANSACTION` block, becomes implicitly transactional.** Something that looks like a single, ordinary statement now silently opens and commits a two-change atomic unit whenever it touches an indexed global. This is the correct behavior given the atomicity requirement, but it means declaring an index changes the runtime behavior of every future write to that global, not just of code that explicitly asks to use the index.
+
+### 11.3 Syntax
+
+```
+INDEX ON ^ORDERS(*,"STATUS") AS statusIdx
+INDEX DELETE statusIdx
+REBUILD INDEX statusIdx
+```
+
+`INDEX ON` takes a real `Expr.GlobalRef`-shaped reference with `*` marking the subscript position being indexed, rather than a bare integer position disconnected from the global's actual shape. This mirrors the same reasoning that decided `EDGE FROM ^GRAPH(...)` over a bare graph-name string in Section 10.2: the thing being indexed stays visible and checkable at the declaration site as a real reference, not a positional integer the reader has to count out by hand against the global's subscript list.
+
+### 11.4 `INDEX ON` is a live command: declare and backfill together
+
+Declaring an index against a global that already has data immediately backfills it; there is no separate "declare now, populate later" step. Backfill walks the source global's existing entries via `GlobalRanges.subtree`, in the same `SubscriptPath` order `$ORDER` already uses, and stages one `^_IDX_<indexName>(value, primaryKey...) = ""` `WalChange` per matching entry.
+
+**Backfill is chunked, not one giant transaction.** A single all-or-nothing commit covering an entire large global would mean one very long-running, uninterruptible write; instead, backfill commits in batches of a fixed size (an implementation constant, not exposed as language syntax), each batch its own atomic `WalCommit`. This means a crash partway through backfill can leave a real, already-committed *partial* index sitting on disk, which is exactly the failure mode the status-tracking mechanism below exists to catch.
+
+### 11.5 Index metadata: `BUILDING` / `READY` / `CORRUPT`, and why it has to be durable
+
+An index's build status is itself stored as ordinary data, not held only in memory, since an in-memory-only flag would not survive the crash that caused the problem it needs to detect:
+
+```
+^_IDXMETA(indexName, "STATUS")    = "BUILDING" | "READY" | "CORRUPT"
+^_IDXMETA(indexName, "LAST-PATH") = <SubscriptPathCodec-encoded path of the last entry committed by the current or most recent backfill batch, empty if none yet>
+```
+
+`LAST-PATH` reuses `SubscriptPathCodec.encode`/`decode` directly, the exact same encoding `WalChange.pathKey` already uses; no new serialization format is introduced. Mechanics:
+
+1. `INDEX ON` sets `STATUS = "BUILDING"`, then loops: read the next batch of entries starting immediately after `LAST-PATH` (from the root, if `LAST-PATH` is empty), stage each as an index `WalChange` plus one `LAST-PATH`-updating `WalChange` covering that batch's final entry, commit the batch as one `WalCommit`, and repeat until the source subtree is exhausted. A final commit then sets `STATUS = "READY"`.
+2. Any index found with `STATUS = "BUILDING"` on database open (meaning a crash interrupted a prior backfill, since a clean run always ends by flipping to `READY`) is treated as `STATUS = "CORRUPT"` and refuses to serve `$INDEXLOOKUP` queries until explicitly repaired.
+3. `REBUILD INDEX indexName` re-enters the identical chunked-backfill loop, resuming from the persisted `LAST-PATH` rather than necessarily rescanning from the root. This is safe, not merely convenient, because index writes are idempotent: writing the same `^_IDX_<indexName>(value, primaryKey...) = ""` entry a second time is harmless, so even an imprecise `LAST-PATH` (committed, but its own metadata update did not land before a crash) only costs a small amount of redundant re-work, never incorrectness. A full rescan from the root is always also correct; resuming from `LAST-PATH` is purely an optimization on top of that.
+
+### 11.6 Failure as a signaled condition, not a raw halt
+
+```
+CONDITION <INDEX-BUILD-FAILED> (indexName, globalName, reason, lastPath)
+```
+
+Any failure during backfill, whether the initial `INDEX ON` run or a `REBUILD INDEX` resume, signals `<INDEX-BUILD-FAILED>` rather than propagating a raw internal exception, joining `<CONFLICT>`, `<UNDEFINED>`, `<DIVIDE-BY-ZERO>`, `<LOCK-TIMEOUT>`, and `<TRAVERSAL-LIMIT>` in Section 3.6's pre-registered built-in condition table. `lastPath` is included in the signaled fields for the same reason `<TRAVERSAL-LIMIT>`'s `visited` field was included in Section 10.4: the loop already tracks it, and it is genuinely useful diagnostic data for whatever `HANDLE`/`CATCH` clause is wrapped around the `INDEX ON`/`REBUILD INDEX` statement, without any extra cost to produce it. Any query attempted against an index that is not `READY`, whether newly `BUILDING` or already-known `CORRUPT`, signals the same condition at query time, rather than silently answering from an incomplete index.
+
+### 11.7 Querying through an index: `$INDEXLOOKUP`
+
+```
+SET shippedIds = $INDEXLOOKUP("statusIdx", "SHIPPED")
+```
+
+`$INDEXLOOKUP` is an ordinary `$INTRINSIC` function, the same category `$ORDER`/`$DATA` already belong to, taking an index name and a value, and returning a comma-separated list of matching primary keys. This is deliberately the same kind of return shape `PATH`/`SHORTEST` settled on in Section 10.2: a plain, flat list of already-atomic string tokens joined by commas, consistent with the everything-is-a-string model, and worth distinguishing carefully from the rejected `VectorLiteral` approach (Section 8.5's cross-reference, and the explicit reversal recorded in this document's history): a vector literal was comma-joining *compound numeric values* to fake a boxed type that does not otherwise exist in the language, whereas a primary-key list here is a plain sequence of already-scalar tokens, exactly the same case `PATH FROM...TO`'s vertex list already established as acceptable. No new value kind is introduced by this return shape; it is the same pattern already in use elsewhere in this document, not a new exception to `MValue`'s invariant.
+
+### 11.8 AST shape
+
+```java
+// Stmt.java
+record IndexDecl(Expr.GlobalRef sourceRef, int wildcardPosition, String indexName) implements Statement {
+    public Expr postcondition() { return null; }
+}
+```
+
+`wildcardPosition` is derived at parse time from where `*` appears among `sourceRef`'s subscripts, replacing the current `IndexDecl`'s bare `int subscriptPosition` field with a value actually anchored to the reference written at the declaration site, per 11.3's reasoning. `INDEX DELETE`/`REBUILD INDEX` need no new expression or value machinery beyond an index-name string; both are effectively single-argument commands dispatching straight into `PhaseDB`-level index maintenance, the same shape `Stmt.EdgeDelete` already has in Section 10.5.
+
+---
+
+Stated plainly, so these are not silently reconsidered later without someone re-reading the reasoning:
+
+---
+
+## 12. Explicitly rejected
 
 Stated plainly, so these are not silently reconsidered later without someone re-reading the reasoning:
 
 - **Storage-level schema / type validation (a PICTURE-as-`SET`-time-validator design).** Rejected in favor of PICTURE as a pure `WRITE`-side, interpolation-integrated display formatter (Section 8.2). Phase globals remain schemaless by design; a value's shape is never checked or constrained at write time by the language itself. This is a considered position, not an oversight: schemaless-at-write is one of the properties this document explicitly keeps from M76 (Section 1.1), and a storage-level type layer would cut directly against it.
-- **A dedicated `MATCH` construct for path destructuring.** Rejected in favor of folding path-shape matching into `EVALUATE` as one clause kind (Section 6.3), avoiding two keywords doing structurally similar jobs.
+- **A dedicated `MATCH` construct for path destructuring.** Rejected in favor of folding path-shape matching into `EVALUATE` as one clause kind (Section 6.3). That absorption is itself currently deferred pending the values-model question (Section 6.3's implementation-status note, Section 14), so path destructuring has no working syntax in Phase yet, either as `MATCH` or as `EVALUATE`. The rejection of a separate `MATCH` keyword stands regardless of when the underlying capability lands; two constructs doing structurally similar jobs was the thing being avoided, not the capability itself.
 - **Semantic namespace isolation** (separate storage roots, access control per namespace). Rejected per Section 7.3; namespaces in this design are purely a human-organizational, language-layer convenience with zero storage-layer weight.
 - **True lexical closures over shared mutable state.** Rejected per Section 4.5 in favor of value-snapshot closures only, to avoid breaking `Environment`'s single-flat-pool lifetime invariant.
 - **True resumption / continuations for the condition system.** Rejected per Section 3.7 in favor of retry-the-block only.
@@ -500,7 +671,7 @@ Stated plainly, so these are not silently reconsidered later without someone re-
 
 ---
 
-## 11. Phasing summary
+## 13. Phasing summary
 
 Ordered roughly by a combination of implementation cost and how much other work depends on it landing first.
 
@@ -513,25 +684,28 @@ Ordered roughly by a combination of implementation cost and how much other work 
 **Phase 2, moderate cost, depends on Phase 1's block-structure conventions being settled:**
 - Conditions and retry-scoped `HANDLE`/`CATCH` blocks (Section 3), since `TRANSACTION` (Phase 1) is defined in terms of it
 - `CALL`, named parameters, multiple `RETURN`, reference parameters (Section 4.1 to 4.4)
-- `EVALUATE` (Section 6)
+- `EVALUATE` (Section 6), switch/condition-chain/`ALSO` modes only, per 6.3's deferral
+- Directed graph operations (Section 10), since it depends on `CALL`/expression-position constructs and, for `<TRAVERSAL-LIMIT>`, on Section 3's condition mechanism already existing
 
 **Phase 3, larger or more speculative:**
 - Value-snapshot closures (Section 4.5)
 - PICTURE-in-interpolation formatting (Section 8.2), depends on Sections 8.1 and a revived `PicFormat`
 - `REF(...)` (Section 9.2), low cost on its own but naturally sequenced alongside macro work
 - MACLIB macros and expression-position `IF/THEN/ELSE` (Section 9.3), the largest single item in this document, given the parser-consults-live-state departure it requires
+- Secondary indexes (Section 11), sequenced last among implemented features deliberately: it is the first feature that changes the behavior of an ordinary `SET`/`KILL` rather than adding new syntax alongside existing behavior (11.1), and it depends on Section 3's condition mechanism for `<INDEX-BUILD-FAILED>` (11.6)
 
 **Explicitly unresolved, not scheduled:**
 - List/array literals (Section 8.5)
+- Path-shape `EVALUATE` clauses (Section 6.3)
 
 ---
 
-## 12. Open questions for future design passes
+## 14. Open questions for future design passes
 
 These are not blocking anything in this document but are worth tracking:
 
 - Should `HANDLE`/`CATCH` clauses (Section 3) eventually be attachable to `TRANSACTION` blocks with any different defaults than plain `DO` blocks get, given how routinely `<CONFLICT>` is expected to fire under real concurrent load compared to other condition types?
 - Once MACLIB macros exist (Section 9.3), should `NAMESPACE` (Section 7) apply to macro names at all, or should `^MACLIB` remain a single flat pool regardless of namespace? This document does not take a position.
 - Savepoint-based nested transactions (Section 5.4) are left for a future pass once, and if, `PhaseDB.Transaction` itself grows that capability. No commitment is made here to build that capability.
-- True closures (Section 4.5) and list/array literals (Section 8.5) both eventually run into the same underlying question: does Phase ever want a boxed value type, breaking `MValue`'s current everything-is-a-string invariant? Both should probably be resolved together, in one dedicated design pass, rather than separately.
-
+- True closures (Section 4.5), list/array literals (Section 8.5), and path-shape `EVALUATE` clauses (Section 6.3) all eventually run into the same underlying question: does Phase ever want a value kind beyond a plain string, breaking `MValue`'s current everything-is-a-string invariant? All three should probably be resolved together, in one dedicated design pass, rather than separately; `EVALUATE`'s `WhenTest` shape (Section 6.4) already reserves room for a fourth case once that pass happens, so nothing already built needs to be reworked to accommodate the answer.
+- Section 11's implicit-transaction behavior (11.2: a bare `SET`/`KILL` against an indexed global becomes atomically two-`WalChange` even outside any explicit `TRANSACTION` block) interacts with Section 3's `<CONFLICT>` retry mechanism in a way this document has not worked out: if that implicit transaction hits a write conflict, does the surrounding code get any way to `HANDLE`/`RETRY` it at all, given it never opened a `TRANSACTION` block or a `DO...HANDLE...END DO` in the first place? Left as a real open question rather than resolved here.
