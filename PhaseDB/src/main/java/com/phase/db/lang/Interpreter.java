@@ -772,9 +772,91 @@ public final class Interpreter {
             else if (item instanceof Stmt.WriteTab t) {
                 int col = MValue.toBigDecimal(eval(t.column())).intValue();
                 output.append(" ".repeat(Math.max(0, col)));
-            }
+            } else if (item instanceof Stmt.WriteTree wt) execWriteTree(wt);
         }
         return true;
+    }
+
+    /**
+     * {@code WRITE TREE target} — dumps {@code target} and every live
+     * descendant, ZWRITE-style: one {@code name(subs...)=value} line per
+     * live node, in {@link SubscriptPath} order (which is exactly the
+     * "node before its descendants, siblings in collation order" walk a
+     * human reading a ZWRITE dump expects). Reuses whichever storage-layer
+     * primitive already implements a whole-subtree read for the target's
+     * shape — {@link Environment#subtreeValues} for a local, {@link
+     * PhaseDB#dumpSubtree}/{@link PhaseDB#dumpSubtreeAsOf} for a global —
+     * rather than re-deriving a tree walk here; this method is purely
+     * about *formatting* what those already return.
+     *
+     * <p>A target with no live value and no live descendants at all prints
+     * nothing (not even the bare name) — consistent with {@code $DATA}
+     * reporting 0 for such a node: there is nothing to show, and printing
+     * an empty line would misleadingly suggest the node itself is live
+     * with an empty-string value.
+     */
+    private void execWriteTree(Stmt.WriteTree wt) {
+        Expr target = wt.target();
+        try {
+            if (target instanceof Expr.LocalRef r) {
+                writeTreeLines(
+                    r.name(),
+                    env.subtreeValues(r.name(), SubscriptPath.ROOT).entrySet()
+                );
+            } else if (target instanceof Expr.LocalIndex idx) {
+                SubscriptPath base = pathOf(idx.subscripts());
+                writeTreeLines(idx.name(), env.subtreeValues(idx.name(), base).entrySet());
+            } else if (target instanceof Expr.GlobalRef g) {
+                SubscriptPath base = pathOf(g.subscripts());
+                List<Map.Entry<SubscriptPath, String>> entries;
+                if (g.asOf() == null) {
+                    entries = db.dumpSubtree(g.name(), base);
+                } else {
+                    AsOf asOf = classifyAsOf(eval(g.asOf()));
+                    entries = db.dumpSubtreeAsOf(g.name(), base, asOf.tx(), asOf.ts());
+                }
+                writeTreeLines("^" + g.name(), entries);
+            } else {
+                throw new MRuntimeException(
+                    "<SYNTAX> WRITE TREE target must be a local or global reference"
+                );
+            }
+        } catch (IOException e) {
+            throw new MRuntimeException("<IO ERROR> " + e.getMessage(), e);
+        }
+    }
+
+    /** Shared line-emission for both the local (NavigableMap) and global (List<Entry>) subtree shapes. */
+    private void writeTreeLines(
+        String displayName,
+        Iterable<Map.Entry<SubscriptPath, String>> entries
+    ) {
+        for (Map.Entry<SubscriptPath, String> e : entries) {
+            output.append(zwriteLine(displayName, e.getKey(), e.getValue())).append('\n');
+        }
+    }
+
+    /** Renders one {@code name(sub1,"sub2",...)=value} ZWRITE-style line. Bare (zero-depth) path omits the parens entirely, matching plain {@code X=value}/{@code ^G=value}. */
+    private String zwriteLine(String displayName, SubscriptPath path, String value) {
+        StringBuilder sb = new StringBuilder(displayName);
+        if (path.depth() > 0) {
+            sb.append('(');
+            List<Subscript> segs = path.segments();
+            for (int i = 0; i < segs.size(); i++) {
+                if (i > 0) sb.append(',');
+                Subscript sub = segs.get(i);
+                if (sub instanceof com.phase.db.model.StringSub) {
+                    sb.append('"')
+                        .append(sub.asString().replace("\"", "\"\""))
+                        .append('"');
+                } else {
+                    sb.append(sub.asString());
+                }
+            }
+            sb.append(')');
+        }
+        sb.append('=').append('"').append(value.replace("\"", "\"\"")).append('"');
+        return sb.toString();
     }
 
     // ---- IF / ELSE -------------------------------------------------------

@@ -18,7 +18,7 @@ import java.util.List;
  */
 public class Main {
 
-    private static final String DEFAULT_DB_PATH = "/tmp/phasem.db";
+    private static final String DEFAULT_DB_PATH = "./phase.db";
     private static final int DEFAULT_PORT = 8080;
 
     public static void main(String[] args) throws Exception {

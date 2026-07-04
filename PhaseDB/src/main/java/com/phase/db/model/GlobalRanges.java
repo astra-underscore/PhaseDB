@@ -38,26 +38,29 @@ public final class GlobalRanges {
     }
 
     /**
-     * Return only {@code prefix}'s immediate children's own-value entries —
-     * i.e. paths of depth exactly {@code prefix.depth() + 1} within
-     * {@code subtree(revisions, prefix)}, skipping {@code prefix} itself and
-     * any deeper descendants. This is the building block for {@code $ORDER}
-     * at one level: callers still need to walk this in {@link SubscriptPath}
-     * order (which {@code subtree} already provides) and apply $DATA/deleted
-     * filtering on top, per the four-state semantics in §3.6.
+     * Return {@code prefix}'s immediate children, whether or not the child
+     * itself has an own-value entry. In a sparse tree, browsing under
+     * {@code ^G} must still surface child {@code 1} when the only stored
+     * entries are deeper descendants like {@code ^G(1,"NAME")}; restricting
+     * this helper to depth {@code prefix.depth()+1} entries would miss that
+     * child entirely.
+     *
+     * <p>The returned map's key is the immediate child path itself. The value
+     * is the first entry encountered in that child's subtree (the child's own
+     * entry if one exists, otherwise the first deeper descendant). Callers who
+     * need to know whether the child has its own value must still check the
+     * original map at the returned key directly.
      */
     public static <V> NavigableMap<SubscriptPath, V> immediateChildren(
             NavigableMap<SubscriptPath, V> revisions, SubscriptPath prefix) {
         NavigableMap<SubscriptPath, V> sub = subtree(revisions, prefix);
         int childDepth = prefix.depth() + 1;
-        // subMap with a custom predicate isn't directly expressible via
-        // NavigableMap's range methods alone (depth isn't monotonic with
-        // SubscriptPath order in a way a single subMap bound captures), so
-        // this filters explicitly. Still O(subtree size) rather than
-        // O(whole global), which is the laziness property that matters.
         NavigableMap<SubscriptPath, V> out = new TreeMap<>();
         for (var e : sub.entrySet()) {
-            if (e.getKey().depth() == childDepth) out.put(e.getKey(), e.getValue());
+            if (e.getKey().equals(prefix)) continue;
+            if (e.getKey().depth() < childDepth) continue;
+            SubscriptPath child = prefix.child(e.getKey().segments().get(prefix.depth()));
+            out.putIfAbsent(child, e.getValue());
         }
         return out;
     }

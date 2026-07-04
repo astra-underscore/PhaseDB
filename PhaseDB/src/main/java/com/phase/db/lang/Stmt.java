@@ -100,6 +100,24 @@ public final class Stmt {
     /** {@code ?N} — tab to column N. */
     public record WriteTab(Expr column) implements WriteItem {}
 
+    /**
+     * {@code WRITE TREE target} — MUMPS-ZWRITE-flavored dump of {@code target}
+     * and every live descendant beneath it, one {@code name(subs...)=value}
+     * line per node (design doc addendum). {@code target} is whatever
+     * {@link Parser#parsePrimary} already produces for a bare/subscripted
+     * reference — {@link Expr.LocalRef}, {@link Expr.LocalIndex}, or
+     * {@link Expr.GlobalRef} (the last optionally carrying a non-null
+     * {@code asOf()} for the {@code WRITE TREE ^[expr]GLOBAL(...)}
+     * time-traveled form, resolved the same way any other time-traveled
+     * global read is). Deliberately its own {@link WriteItem} variant rather
+     * than overloading {@link WriteExpr} — a tree dump is a multi-line,
+     * multi-value dump of a whole subtree, not a single interpolated
+     * expression value, so it needs its own execution path in {@code
+     * Interpreter.execWrite} while still composing with ordinary WRITE
+     * items on the same statement (e.g. {@code WRITE !,TREE ^ORDERS(id),!}).
+     */
+    public record WriteTree(Expr target) implements WriteItem {}
+
     public record Write(
         List<WriteItem> items,
         Expr postcondition

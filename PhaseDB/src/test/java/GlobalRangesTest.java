@@ -28,6 +28,7 @@ class GlobalRangesTest {
     private static final SubscriptPath P101          = SubscriptPath.ofStrings("101");
     private static final SubscriptPath P101_NAME     = SubscriptPath.ofStrings("101", "NAME");
     private static final SubscriptPath P101_DOB      = SubscriptPath.ofStrings("101", "DOB");
+    private static final SubscriptPath P101_LABS     = SubscriptPath.ofStrings("101", "LABS");
     private static final SubscriptPath P101_LABS_1   = SubscriptPath.ofStrings("101", "LABS", "1");
     private static final SubscriptPath P101_LABS_2   = SubscriptPath.ofStrings("101", "LABS", "2");
     private static final SubscriptPath P102          = SubscriptPath.ofStrings("102");
@@ -133,11 +134,9 @@ class GlobalRangesTest {
     }
 
     @Test void immediateChildren_exactSize() {
-        // Direct children of 101: NAME and DOB (LABS counts as one even though
-        // it has grandchildren — wait, actually LABS itself is NOT in our map,
-        // only LABS/1 and LABS/2 are. So direct children are NAME and DOB only.)
         NavigableMap<SubscriptPath, String> kids = GlobalRanges.immediateChildren(map, P101);
-        assertEquals(2, kids.size(), "P101's direct children: NAME + DOB");
+        assertEquals(3, kids.size(), "P101's direct children: DOB + LABS + NAME");
+        assertTrue(kids.containsKey(P101_LABS), "sparse child LABS must still be surfaced");
     }
 
     @Test void immediateChildren_onRootPath_returnsTopLevel() {

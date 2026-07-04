@@ -7,6 +7,7 @@ import com.phase.db.model.BlobMeta;
 import com.phase.db.model.Checkpoint;
 import com.phase.db.model.ChildInfo;
 import com.phase.db.model.GlobalRanges;
+import com.phase.db.model.NumericSub;
 import com.phase.db.model.Revision;
 import com.phase.db.model.Subscript;
 import com.phase.db.model.SubscriptPath;
@@ -593,18 +594,41 @@ public class PhaseDB implements Closeable {
                     NavigableMap<SubscriptPath, Revision> fm = index.filesFor(
                         global
                     );
-                    List<SubscriptPath> affected = new ArrayList<>();
+                    List<SubscriptPath> liveAffected = new ArrayList<>();
+                    boolean prefixIsLive = false;
                     for (Map.Entry<
                         SubscriptPath,
                         Revision
                     > e : GlobalRanges.subtree(fm, prefix).entrySet()) {
-                        if (e.getValue().isLive()) affected.add(e.getKey());
+                        if (e.getValue().isLive()) {
+                            liveAffected.add(e.getKey());
+                            if (e.getKey().equals(prefix)) prefixIsLive = true;
+                        }
                     }
-                    if (!affected.isEmpty()) {
+                    if (!liveAffected.isEmpty()) {
+                        // The kill's own target path must always end up in the
+                        // frozen affectedPaths set, even when it never held an
+                        // own live value itself (the common "branch node" case,
+                        // e.g. KILL ^ORDERS(4) when only ^ORDERS(4,"STATUS")
+                        // etc. ever had values) — otherwise point-based history
+                        // and time-travel (getHistory/getAsOf/getMetaAsOf, which
+                        // look a change up purely by affectedPaths membership)
+                        // can NEVER discover that ^ORDERS(4) itself transitioned
+                        // from existing (via descendants, $DATA=10) to gone, even
+                        // though this KILL command's literal target *is* that
+                        // exact path. lastSubtreeKillCount deliberately still
+                        // only counts genuinely-live paths destroyed, since the
+                        // synthetic prefix inclusion isn't itself a destroyed
+                        // value — it's a bookkeeping entry recording that this
+                        // exact path was this kill's target.
+                        List<SubscriptPath> affectedPaths = prefixIsLive
+                            ? liveAffected
+                            : new ArrayList<>(liveAffected);
+                        if (!prefixIsLive) affectedPaths.add(prefix);
                         staged.add(
-                            WalChange.subtreeKill(global, prefix, affected)
+                            WalChange.subtreeKill(global, prefix, affectedPaths)
                         );
-                        lastSubtreeKillCount += affected.size();
+                        lastSubtreeKillCount += liveAffected.size();
                     }
                 }
 
@@ -923,10 +947,130 @@ public class PhaseDB implements Closeable {
                 GlobalRanges.immediateChildren(fm, path);
             List<ChildInfo> out = new ArrayList<>();
             for (Map.Entry<SubscriptPath, Revision> e : children.entrySet()) {
-                boolean hasValue = e.getValue().isLive();
+                Revision own = fm.get(e.getKey());
+                boolean hasValue = own != null && own.isLive();
                 boolean hasChildren = hasLiveDescendant(fm, e.getKey());
                 if (!hasValue && !hasChildren) continue;
                 out.add(new ChildInfo(e.getKey(), hasValue, hasChildren));
+            }
+            return out;
+        }
+    }
+
+    /**
+     * Time-traveled counterpart to {@link #listChildren} (handbook Part VII
+     * sibling): every child of {@code path} as of {@code asOfTx}/{@code
+     * asOfTs}, computed by replaying the WAL up to the cutoff into a scratch
+     * {@link Checkpoint} — same replay strategy {@link #dataAsOf} already
+     * uses — rather than re-deriving from live storage. This is what lets a
+     * tree-browsing UI (or {@code WRITE TREE ^[expr]GLOBAL(...)}) show a
+     * node's children as they existed at a past point in time, e.g. an order
+     * that has since been {@code KILL}ed still appearing under {@code
+     * ^ORDERS} when browsing before that kill's transaction.
+     */
+    public List<ChildInfo> listChildrenAsOf(
+        String global,
+        SubscriptPath path,
+        Long asOfTx,
+        Instant asOfTs
+    ) throws IOException {
+        synchronized (lock) {
+            Checkpoint scratch = Checkpoint.empty();
+            long start = index.historyStart.getOrDefault(
+                global,
+                (long) DATA_START
+            );
+            for (WalCommit wc : scanCommits(start)) {
+                if (!within(wc, asOfTx, asOfTs)) break;
+                applyCommit(scratch, wc);
+            }
+            NavigableMap<SubscriptPath, Revision> fm = scratch.filesFor(global);
+            NavigableMap<SubscriptPath, Revision> children =
+                GlobalRanges.immediateChildren(fm, path);
+            List<ChildInfo> out = new ArrayList<>();
+            for (Map.Entry<SubscriptPath, Revision> e : children.entrySet()) {
+                Revision own = fm.get(e.getKey());
+                boolean hasValue = own != null && own.isLive();
+                boolean hasChildren = hasLiveDescendant(fm, e.getKey());
+                if (!hasValue && !hasChildren) continue;
+                out.add(new ChildInfo(e.getKey(), hasValue, hasChildren));
+            }
+            return out;
+        }
+    }
+
+    /**
+     * Every LIVE entry (the node's own value, if any, plus every live
+     * descendant at any depth) at/under {@code prefix}, in {@link
+     * SubscriptPath} order — the primitive behind the {@code WRITE TREE}
+     * language extension. Unlike {@link #listChildren}/{@link
+     * #listChildrenAsOf} (one level, liveness only), this walks the WHOLE
+     * subtree and returns each entry's actual value, since the point is to
+     * *display* a whole branch of the sparse tree, not browse it one level
+     * at a time.
+     */
+    public List<Map.Entry<SubscriptPath, String>> dumpSubtree(
+        String global,
+        SubscriptPath prefix
+    ) throws IOException {
+        synchronized (lock) {
+            NavigableMap<SubscriptPath, Revision> fm = index.filesFor(global);
+            List<Map.Entry<SubscriptPath, String>> out = new ArrayList<>();
+            for (Map.Entry<SubscriptPath, Revision> e : GlobalRanges.subtree(
+                fm,
+                prefix
+            ).entrySet()) {
+                Revision r = e.getValue();
+                if (!r.isLive()) continue;
+                out.add(
+                    Map.entry(
+                        e.getKey(),
+                        new String(readDataBytes(r), StandardCharsets.UTF_8)
+                    )
+                );
+            }
+            return out;
+        }
+    }
+
+    /**
+     * Time-traveled counterpart to {@link #dumpSubtree}: the whole subtree's
+     * live entries as of {@code asOfTx}/{@code asOfTs}, via the same
+     * scratch-{@link Checkpoint} replay {@link #dataAsOf}/{@link
+     * #listChildrenAsOf} use. This is what makes {@code WRITE TREE
+     * ^[100]ORDERS(4)} show order 4's fields as they stood at tx 100 even
+     * though the order was killed later.
+     */
+    public List<Map.Entry<SubscriptPath, String>> dumpSubtreeAsOf(
+        String global,
+        SubscriptPath prefix,
+        Long asOfTx,
+        Instant asOfTs
+    ) throws IOException {
+        synchronized (lock) {
+            Checkpoint scratch = Checkpoint.empty();
+            long start = index.historyStart.getOrDefault(
+                global,
+                (long) DATA_START
+            );
+            for (WalCommit wc : scanCommits(start)) {
+                if (!within(wc, asOfTx, asOfTs)) break;
+                applyCommit(scratch, wc);
+            }
+            NavigableMap<SubscriptPath, Revision> fm = scratch.filesFor(global);
+            List<Map.Entry<SubscriptPath, String>> out = new ArrayList<>();
+            for (Map.Entry<SubscriptPath, Revision> e : GlobalRanges.subtree(
+                fm,
+                prefix
+            ).entrySet()) {
+                Revision r = e.getValue();
+                if (!r.isLive()) continue;
+                out.add(
+                    Map.entry(
+                        e.getKey(),
+                        new String(readDataBytes(r), StandardCharsets.UTF_8)
+                    )
+                );
             }
             return out;
         }
@@ -1064,6 +1208,108 @@ public class PhaseDB implements Closeable {
             }
             return out;
         }
+    }
+
+    /**
+     * Merged chronological history of {@code prefix} AND every one of its
+     * descendants — the subtree-scoped counterpart to {@link #getHistory}.
+     * Unlike {@link #getHistory} (scoped to one already-known path, so the
+     * path itself doesn't need to be repeated per entry), a subtree can have
+     * many different paths changing across its timeline, so every entry here
+     * also carries which exact path it touched ({@code "path"}, typed
+     * segments in the same shape {@code ApiServer.PathSegment} round-trips)
+     * — this is what lets a caller browsing e.g. {@code ^ORDERS}'s history
+     * discover that order 4 was created then later killed, not just changes
+     * to {@code ^ORDERS} itself.
+     *
+     * <p>A single physical {@code KILL} of an ancestor can contribute
+     * multiple entries here (one per live path it actually tombstoned) —
+     * intentional: from the subtree's point of view, each of those
+     * descendants really did transition from live to gone at that
+     * transaction, and collapsing them into one row would make "what
+     * happened to order 4" undiscoverable from {@code ^ORDERS}'s own history
+     * view (see design note on the {@code affectedPaths} fix this feature
+     * depends on, {@link Transaction#killSubtree}).
+     */
+    public List<Map<String, Object>> getSubtreeHistory(
+        String global,
+        SubscriptPath prefix
+    ) throws IOException {
+        synchronized (lock) {
+            long start = index.historyStart.getOrDefault(
+                global,
+                (long) DATA_START
+            );
+            List<Map<String, Object>> out = new ArrayList<>();
+
+            NavigableMap<SubscriptPath, Long> truncated = index.truncated.get(
+                global
+            );
+            if (truncated != null) {
+                for (Map.Entry<SubscriptPath, Long> e : truncated.entrySet()) {
+                    if (!prefix.isPrefixOf(e.getKey())) continue;
+                    Map<String, Object> sentinel = new LinkedHashMap<>();
+                    sentinel.put("path", pathSegmentsOf(e.getKey()));
+                    sentinel.put("truncated-at", e.getValue());
+                    out.add(sentinel);
+                }
+            }
+
+            for (WalCommit wc : scanCommits(start)) {
+                for (WalChange c : wc.changes) {
+                    if (!global.equals(c.global)) continue;
+                    switch (c.kind) {
+                        case WRITE, POINT_KILL -> {
+                            SubscriptPath p = c.path();
+                            if (prefix.isPrefixOf(p)) out.add(
+                                subtreeHistoryEntry(wc, c, p)
+                            );
+                        }
+                        case SUBTREE_KILL -> {
+                            for (String encoded : c.affectedPaths) {
+                                SubscriptPath p = SubscriptPathCodec.decode(
+                                    encoded
+                                );
+                                if (prefix.isPrefixOf(p)) out.add(
+                                    subtreeHistoryEntry(wc, c, p)
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+            return out;
+        }
+    }
+
+    private Map<String, Object> subtreeHistoryEntry(
+        WalCommit wc,
+        WalChange c,
+        SubscriptPath p
+    ) throws IOException {
+        Map<String, Object> entry = new LinkedHashMap<>();
+        entry.put("path", pathSegmentsOf(p));
+        entry.put("tx", wc.tx);
+        entry.put("ts", wc.ts);
+        entry.put("deleted?", c.isDeleteOfAnyKind());
+        if (c.kind == WalChange.Kind.WRITE) {
+            byte[] buf = new byte[c.dataLength];
+            raf.seek(c.dataOffset);
+            raf.readFully(buf);
+            entry.put("value", new String(buf, StandardCharsets.UTF_8));
+        }
+        return entry;
+    }
+
+    private static List<Map<String, Object>> pathSegmentsOf(SubscriptPath p) {
+        List<Map<String, Object>> segs = new ArrayList<>(p.depth());
+        for (Subscript s : p.segments()) {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("segment", s.asString());
+            m.put("numeric", s instanceof NumericSub);
+            segs.add(m);
+        }
+        return segs;
     }
 
     /** True iff {@code c} is a change that touches exactly {@code path} (a WRITE/POINT_KILL

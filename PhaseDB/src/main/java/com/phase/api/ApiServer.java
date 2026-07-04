@@ -3,14 +3,14 @@ package com.phase.api;
 import com.phase.db.PhaseDB;
 import com.phase.db.model.ChildInfo;
 import com.phase.db.model.NumericSub;
+import com.phase.db.model.StringSub;
 import com.phase.db.model.Subscript;
 import com.phase.db.model.SubscriptPath;
-
 import io.javalin.Javalin;
 import io.javalin.config.RoutesConfig;
 import io.javalin.http.staticfiles.Location;
-
 import java.io.File;
+import java.io.IOException;
 import java.time.Instant;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
@@ -51,11 +51,11 @@ public final class ApiServer {
         app = Javalin.create(config -> {
             config.staticFiles.add("/public", Location.CLASSPATH);
 
-            config.routes.exception(Exception.class, (e, ctx) -> {
-                ctx.status(400);
-                ctx.json(Map.of("error", String.valueOf(e.getMessage())));
+            config.bundledPlugins.enableCors(corsPluginConfig -> {
+                corsPluginConfig.addRule(it -> {
+                    it.allowHost("http://localhost:5173", "http://127.0.0.1:5173");
+                });
             });
-
             registerRoutes(config.routes);
         });
 
@@ -102,13 +102,54 @@ public final class ApiServer {
                 children = new ArrayList<>();
                 for (ChildInfo c : db.listChildren(req.global, path)) {
                     Subscript last = c.path().last();
-                    children.add(new TreeNode(
-                        last.asString(),
-                        last instanceof NumericSub,
-                        false,
-                        c.hasValue(),
-                        c.hasChildren()
-                    ));
+                    children.add(
+                        new TreeNode(
+                            last.asString(),
+                            last instanceof NumericSub,
+                            false,
+                            c.hasValue(),
+                            c.hasChildren()
+                        )
+                    );
+                }
+            }
+            ctx.json(Map.of("children", children));
+        });
+
+        // Time-traveled counterpart to /api/tree/children (handbook Part VII):
+        // a node's immediate children as they stood at a past tx/timestamp,
+        // backed directly by PhaseDB.listChildrenAsOf. This is what lets the
+        // Time Travel dialog's result be drilled into recursively — e.g.
+        // browsing ^ORDERS as of tx 100 and seeing customer 4 (since killed)
+        // still listed, then expanding into ITS children as of that same tx —
+        // rather than only showing one node's own value/existence at a time.
+        // global == null/blank lists every global as of that point instead of
+        // one node's children, mirroring /api/tree/children's own root case.
+        app.post("/api/tree/children/asof", ctx -> {
+            TreeAsOfRequest req = ctx.bodyAsClass(TreeAsOfRequest.class);
+            if (
+                (req.tx == null) == (req.ts == null)
+            ) throw new IllegalArgumentException(
+                "exactly one of \"tx\" or \"ts\" is required"
+            );
+            Instant ts = req.ts == null ? null : parseFlexibleInstant(req.ts);
+            List<TreeNode> children;
+            if (req.global == null || req.global.isBlank()) {
+                children = globalRootsAsOf(req.tx, ts);
+            } else {
+                SubscriptPath path = toPath(req.path);
+                children = new ArrayList<>();
+                for (ChildInfo c : db.listChildrenAsOf(req.global, path, req.tx, ts)) {
+                    Subscript last = c.path().last();
+                    children.add(
+                        new TreeNode(
+                            last.asString(),
+                            last instanceof NumericSub,
+                            false,
+                            c.hasValue(),
+                            c.hasChildren()
+                        )
+                    );
                 }
             }
             ctx.json(Map.of("children", children));
@@ -122,11 +163,14 @@ public final class ApiServer {
             boolean hasValue = (d & 1) != 0;
             boolean hasChildren = d >= 10;
             String value = hasValue ? db.get(req.global, path) : null;
-            Map<String, Object> meta = hasValue ? db.getMeta(req.global, path) : null;
+            Map<String, Object> meta = hasValue
+                ? db.getMeta(req.global, path)
+                : null;
 
             Map<String, Object> out = new LinkedHashMap<>();
             out.put("global", req.global);
             out.put("path", req.path == null ? List.of() : req.path);
+            out.put("typedPath", req.path == null ? List.of() : req.path);
             out.put("exists", d != 0);
             out.put("hasValue", hasValue);
             out.put("hasChildren", hasChildren);
@@ -152,7 +196,9 @@ public final class ApiServer {
         app.post("/api/node/asof", ctx -> {
             AsOfRequest req = ctx.bodyAsClass(AsOfRequest.class);
             requireGlobal(req.global);
-            if ((req.tx == null) == (req.ts == null)) throw new IllegalArgumentException(
+            if (
+                (req.tx == null) == (req.ts == null)
+            ) throw new IllegalArgumentException(
                 "exactly one of \"tx\" or \"ts\" is required"
             );
             SubscriptPath path = toPath(req.path);
@@ -161,12 +207,17 @@ public final class ApiServer {
             int d = db.dataAsOf(req.global, path, req.tx, ts);
             boolean hasValue = (d & 1) != 0;
             boolean hasChildren = d >= 10;
-            String value = hasValue ? db.getAsOf(req.global, path, req.tx, ts) : null;
-            Map<String, Object> meta = hasValue ? db.getMetaAsOf(req.global, path, req.tx, ts) : null;
+            String value = hasValue
+                ? db.getAsOf(req.global, path, req.tx, ts)
+                : null;
+            Map<String, Object> meta = hasValue
+                ? db.getMetaAsOf(req.global, path, req.tx, ts)
+                : null;
 
             Map<String, Object> out = new LinkedHashMap<>();
             out.put("global", req.global);
             out.put("path", req.path == null ? List.of() : req.path);
+            out.put("typedPath", req.path == null ? List.of() : req.path);
             out.put("asOfTx", req.tx);
             out.put("asOfTs", req.ts);
             out.put("exists", d != 0);
@@ -212,28 +263,90 @@ public final class ApiServer {
         return out;
     }
 
-    private static SubscriptPath toPath(List<String> segments) {
+    /**
+     * Time-traveled counterpart to {@link #globalRoots}. There is no
+     * as-of variant of {@code listGlobals} itself — the set of global
+     * *names* PhaseDB knows about is a live-index concept, not something
+     * replayed per point in time — so this reuses the current name list
+     * and asks {@link PhaseDB#dataAsOf} whether each one had anything live
+     * at {@code asOfTx}/{@code asOfTs}. A global with nothing live at that
+     * point (e.g. created after the cutoff) is omitted, exactly like
+     * {@link PhaseDB#listChildrenAsOf} already omits a dead child — this
+     * keeps "browse the forest as of tx 100" from showing roots that
+     * didn't exist yet.
+     */
+    private List<TreeNode> globalRootsAsOf(Long asOfTx, Instant asOfTs) throws IOException {
+        List<String> globals = new ArrayList<>(db.listGlobals());
+        Collections.sort(globals);
+        List<TreeNode> out = new ArrayList<>(globals.size());
+        for (String g : globals) {
+            int d = db.dataAsOf(g, SubscriptPath.ROOT, asOfTx, asOfTs);
+            if (d == 0) continue;
+            out.add(new TreeNode(g, false, true, (d & 1) != 0, d >= 10));
+        }
+        return out;
+    }
+
+    private static SubscriptPath toPath(List<PathSegment> segments) {
         if (segments == null || segments.isEmpty()) return SubscriptPath.ROOT;
-        return SubscriptPath.ofStrings(segments.toArray(new String[0]));
+        List<Subscript> out = new ArrayList<>(segments.size());
+        for (PathSegment s : segments) {
+            if (s == null) throw new IllegalArgumentException(
+                "path segment cannot be null"
+            );
+            if (s.segment == null) throw new IllegalArgumentException(
+                "path segment string cannot be null"
+            );
+            out.add(
+                s.numeric
+                    ? new NumericSub(
+                          new java.math.BigDecimal(s.segment),
+                          s.segment
+                      )
+                    : new StringSub(s.segment)
+            );
+        }
+        return SubscriptPath.of(out);
     }
 
     private static void requireGlobal(String global) {
-        if (global == null || global.isBlank()) throw new IllegalArgumentException(
-            "\"global\" is required"
-        );
+        if (
+            global == null || global.isBlank()
+        ) throw new IllegalArgumentException("\"global\" is required");
     }
 
     /**
      * Same normalization {@code Interpreter}'s time-travel bracket applies
-     * (space → 'T', append 'Z' if no offset) plus one extra allowance for
-     * an HTML {@code <input type="datetime-local">} value, which omits
-     * seconds entirely ("2024-01-01T00:00").
+     * (space → 'T', append 'Z' if no offset) plus two web-console-friendly
+     * allowances:
+     *
+     * <ul>
+     *   <li>{@code datetime-local} values may omit seconds entirely
+     *       ({@code 2024-01-01T00:00}); these are interpreted as the END of
+     *       that minute, not its start, so a user picking a minute sees every
+     *       revision committed during that minute.</li>
+     *   <li>Second-precision timestamps with no fractional part are likewise
+     *       interpreted as the END of that second, which makes second-granular
+     *       UI controls useful against nanosecond-stamped WAL commits.</li>
+     * </ul>
      */
     private static Instant parseFlexibleInstant(String s) {
         String t = s.trim();
         if (t.contains(" ") && !t.contains("T")) t = t.replace(" ", "T");
-        if (t.matches("\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}")) t = t + ":00";
-        if (!t.endsWith("Z") && t.contains("T")) t = t + "Z";
+
+        if (t.matches("\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}")) {
+            t = t + ":59.999999999";
+        } else if (t.matches("\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}")) {
+            t = t + ".999999999";
+        }
+
+        if (
+            !t.endsWith("Z") &&
+            t.contains("T") &&
+            !t.matches(".*[+-]\\d{2}:\\d{2}$")
+        ) {
+            t = t + "Z";
+        }
         try {
             return Instant.parse(t);
         } catch (DateTimeParseException ex) {
@@ -254,28 +367,47 @@ public final class ApiServer {
         boolean hasChildren
     ) {}
 
+    public static final class PathSegment {
+
+        public String segment;
+        public boolean numeric;
+    }
+
     /** Body of {@code POST /api/tree/children}. {@code global == null} asks for the list of globals. */
     public static final class TreeRequest {
+
         public String global;
-        public List<String> path;
+        public List<PathSegment> path;
+    }
+
+    /** Body of {@code POST /api/tree/children/asof}. Exactly one of {@code tx}/{@code ts} must be set; {@code global == null} asks for the list of globals as of that point. */
+    public static final class TreeAsOfRequest {
+
+        public String global;
+        public List<PathSegment> path;
+        public Long tx;
+        public String ts;
     }
 
     /** Body of {@code POST /api/node} and {@code POST /api/node/history}. */
     public static final class NodeRequest {
+
         public String global;
-        public List<String> path;
+        public List<PathSegment> path;
     }
 
     /** Body of {@code POST /api/node/asof}. Exactly one of {@code tx}/{@code ts} must be set. */
     public static final class AsOfRequest {
+
         public String global;
-        public List<String> path;
+        public List<PathSegment> path;
         public Long tx;
         public String ts;
     }
 
     /** Body of {@code POST /api/command}. */
     public static final class CommandRequest {
+
         public String command;
     }
 }

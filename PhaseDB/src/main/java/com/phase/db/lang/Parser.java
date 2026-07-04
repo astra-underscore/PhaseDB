@@ -467,7 +467,73 @@ public final class Parser {
             advance();
             return new Stmt.WriteTab(parseExpr());
         }
+        // TREE is not a reserved command word — like EXPECTING in
+        // parseSetTarget, it only means anything in this one contextual
+        // position (immediately after WRITE/',' inside a WRITE argument
+        // list), followed by mandatory whitespace before the reference it
+        // governs, then a bare/subscripted local or global reference. A
+        // routine that happens to have a local actually named TREE and
+        // wants to WRITE it bare must still work, so this only commits to
+        // the WRITE TREE reading when a NAME literally spelled "TREE" is
+        // followed by a SEP and then something that parses as a valid
+        // reference target — otherwise it falls through to the ordinary
+        // WriteExpr path exactly like any other identifier would.
+        if (
+            cur().is(Token.Type.NAME) &&
+            cur().text.equalsIgnoreCase("TREE") &&
+            peekIsSep(1)
+        ) {
+            int checkpoint = pos;
+            advance(); // consume TREE
+            skipOneArgSep();
+            Expr target = tryParseWriteTreeTarget();
+            if (target != null) return new Stmt.WriteTree(target);
+            pos = checkpoint; // not actually "TREE <ref>" — rewind and treat TREE as an ordinary expression
+        }
         return new Stmt.WriteExpr(parseExpr());
+    }
+
+    /** True iff the token `ahead` positions from the current one is a SEP. Bounds-safe. */
+    private boolean peekIsSep(int ahead) {
+        int p = pos + ahead;
+        return p < toks.size() && toks.get(p).is(Token.Type.SEP);
+    }
+
+    /**
+     * Speculatively parses the reference target after {@code WRITE TREE}:
+     * a bare/subscripted local ({@link Expr.LocalRef}/{@link
+     * Expr.LocalIndex}) or a global reference ({@link Expr.GlobalRef},
+     * optionally time-traveled via the {@code ^[expr]} bracket form) — the
+     * same shapes {@link #parsePrimary} already produces for any other
+     * variable reference. Returns {@code null} (caller rewinds) if what
+     * follows isn't one of those three shapes, e.g. a numeric literal or a
+     * parenthesized expression — {@code WRITE TREE} only makes sense
+     * against something with a subtree to dump.
+     *
+     * <p>Critically, this also rejects the parse — not just the node shape
+     * — unless {@code parsePrimary} left {@code pos} sitting exactly at a
+     * {@link Token.Type#COMMA} or the write argument list's end. Without
+     * that check, something like {@code WRITE TREE X+1} (a bare local
+     * named TREE, being added to 1 — unusual but legal M) would silently
+     * consume only the {@code X} primary as a "successful" TREE target and
+     * strand the trailing {@code +1} for the caller's comma-loop to choke
+     * on. Requiring a clean stop here is what lets this method fail closed
+     * back to the ordinary {@link #parseExpr} path in every case except an
+     * unambiguous {@code WRITE TREE <ref>}.
+     */
+    private Expr tryParseWriteTreeTarget() {
+        try {
+            Expr target = parsePrimary();
+            if (
+                !(target instanceof Expr.LocalRef ||
+                    target instanceof Expr.LocalIndex ||
+                    target instanceof Expr.GlobalRef)
+            ) return null;
+            if (!atArgListEnd() && !cur().is(Token.Type.COMMA)) return null;
+            return target;
+        } catch (RuntimeException e) {
+            return null;
+        }
     }
 
     // -----------------------------------------------------------------------

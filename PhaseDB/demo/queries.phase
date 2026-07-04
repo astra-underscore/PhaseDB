@@ -1,0 +1,64 @@
+; -----------------------------------------------------------------------
+; Phase demo query script — read-only examples for demo/phase-demo.db
+;
+; Assumes demo/seed.phase has already been loaded into this database.
+; The DISCOUNT macro used below is defined by seed.phase and persists in
+; ^MACLIB, so it must already exist before this file is parsed.
+;
+; Example:
+;   java -jar phase-db-<version>.jar demo/phase-demo.db demo/queries.phase </dev/null
+; -----------------------------------------------------------------------
+
+WRITE "== PhaseMart demo queries ==",!,!
+
+; ---- Customers ----------------------------------------------------------
+
+WRITE "-- Customers (with customer 3's redacted email) --",!
+FOR EACH ID IN ^CUSTOMERS DO
+. WRITE "Customer ",ID,": ",^CUSTOMERS(ID,"NAME")," | city=",^CUSTOMERS(ID,"CITY")," | email=",$GET(^CUSTOMERS(ID,"EMAIL"),"[redacted]"),!
+
+; ---- Order details + computed total ------------------------------------
+
+WRITE !,"-- Order 1 line items + computed total --",!
+WRITE "Order 1 status=",^ORDERS(1,"STATUS")," | date=",^ORDERS(1,"DATE")," | customer=",^ORDERS(1,"CUSTOMER"),!
+SET orderTotal=0
+FOR EACH LINE IN ^ORDERS(1,"LINES") DO
+. SET qty=^ORDERS(1,"LINES",LINE,"QTY")
+. SET price=^ORDERS(1,"LINES",LINE,"PRICE")
+. SET orderTotal=orderTotal+(qty*price)
+. WRITE "  line ",LINE,": ",qty," x ",^ORDERS(1,"LINES",LINE,"ITEM")," @ ",price,!
+WRITE "Computed total=",orderTotal,!
+
+; ---- Secondary index lookups -------------------------------------------
+
+WRITE !,"-- Secondary index lookups (orderStatusIdx) --",!
+WRITE "SHIPPED   -> ",$INDEXLOOKUP("orderStatusIdx","SHIPPED"),!
+WRITE "PENDING   -> ",$INDEXLOOKUP("orderStatusIdx","PENDING"),!
+WRITE "CANCELLED -> ",$INDEXLOOKUP("orderStatusIdx","CANCELLED"),!
+
+; ---- Point-kill vs subtree-kill evidence -------------------------------
+
+WRITE !,"-- Kill semantics visible in live data --",!
+WRITE "$DATA(^CUSTOMERS(3)) = ",$DATA(^CUSTOMERS(3)),"   (customer still exists; only EMAIL was killed)",!
+WRITE "Customer 3 email     = ",$GET(^CUSTOMERS(3,"EMAIL"),"[redacted via KILL]"),!
+WRITE "$DATA(^ORDERS(4))    = ",$DATA(^ORDERS(4)),"   (entire order subtree was killed)",!
+
+; ---- Org chart edges (the underlying graph data) ------------------------
+
+WRITE !,"-- Org chart: direct reports under employee 101 --",!
+FOR EACH REPORT IN ^ORGCHART(101,"EDGES") DO
+. WRITE "101 -> ",REPORT," (",^EMPLOYEES(REPORT,"NAME"),")",!
+
+; ---- Inventory + persisted MACLIB macro --------------------------------
+
+WRITE !,"-- Inventory with the persisted DISCOUNT macro --",!
+FOR EACH SKU IN ^INVENTORY DO
+. SET price=^INVENTORY(SKU,"PRICE")
+. SET discounted=DISCOUNT ON price BY 15
+. WRITE SKU,": ",^INVENTORY(SKU,"NAME")," | qty=",^INVENTORY(SKU,"QTY")," | price=",price," | 15% off=",discounted,!
+
+; ---- Sparse-tree browsing at the top level ------------------------------
+
+WRITE !,"-- Sparse-tree browsing: top-level order nodes --",!
+FOR EACH ORDERID IN ^ORDERS DO
+. WRITE "Order node ",ORDERID," | $DATA=",$DATA(^ORDERS(ORDERID))," | status=",$GET(^ORDERS(ORDERID,"STATUS"),"[missing]"),!

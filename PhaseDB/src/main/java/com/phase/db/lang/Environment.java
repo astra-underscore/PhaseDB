@@ -206,6 +206,24 @@ public final class Environment {
         com.phase.db.model.GlobalRanges.subtree(lv.values, path).clear();
     }
 
+    /**
+     * Every live entry (own value, if any, plus every live descendant at any
+     * depth) at/under {@code path} for local {@code name} — the local
+     * counterpart to {@code PhaseDB.dumpSubtree}, used by the {@code WRITE
+     * TREE} language extension. Returns an empty map if {@code name} is
+     * undefined or has nothing live at/under {@code path}; the returned map
+     * is a live view (standard {@code NavigableMap.subMap} semantics) so
+     * callers must treat it as read-only.
+     */
+    public NavigableMap<SubscriptPath, String> subtreeValues(
+        String name,
+        SubscriptPath path
+    ) {
+        LocalVar lv = locals.get(name);
+        if (lv == null) return Collections.emptyNavigableMap();
+        return com.phase.db.model.GlobalRanges.subtree(lv.values, path);
+    }
+
     public int data(String name, SubscriptPath path) {
         LocalVar lv = locals.get(name);
         if (lv == null) return 0;
@@ -252,7 +270,7 @@ public final class Environment {
             ? siblingScope
             : siblingScope.tailMap(path, false);
         for (Map.Entry<SubscriptPath, String> e : scanFrom.entrySet()) {
-            return e.getKey(); // immediateChildren already filters to exactly this depth
+            return e.getKey();
         }
         return null;
     }
