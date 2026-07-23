@@ -91,7 +91,7 @@ public class Section3ConditionsTest {
         // that shares its opening line with a FOR ("FOR I=1:1:3 DO") used to
         // propagate uncaught, because RoutineBuilder.resolveHandledBlocks only
         // considered rewriting a DO into a HandledBlock when it was the SOLE
-        // statement on its line — which a FOR-governed DO never is.
+        // statement on its line, which a FOR-governed DO never is.
         runScript(
             " FOR I=1:1:3 DO\n" +
                 " SIGNAL <OOPS>(n: I)\n" +
@@ -110,12 +110,12 @@ public class Section3ConditionsTest {
     @Test
     public void testRetryInsideForGovernedDoEndDo() {
         // RETRY re-enters the enclosing block without disturbing the FOR's
-        // own control variable (I) — exercised here with the FOR sharing its
+        // own control variable (I), exercised here with the FOR sharing its
         // line with the DO, same shape as testCatchInsideForGovernedDoEndDo.
         // attempts is NOT NEWed inside the block: RETRY re-runs the block
         // body (including this counter's own increment) without resetting
-        // it, so it climbs by one on every pass — both the initial entry AND
-        // each RETRY — for as long as the loop runs.
+        // it, so it climbs by one on every pass, both the initial entry AND
+        // each RETRY, for as long as the loop runs.
         runScript(
             " SET attempts=0\n" +
                 " FOR I=1:1:2 DO\n" +

@@ -57,7 +57,7 @@ public class Section4ClosureTest {
     @Test
     public void testClosureSnapshotsCaptureAtCreationNotAtCall() {
         // Changing `rate` AFTER the closure is built must not change what
-        // the closure applies — value-snapshot, not by-reference capture.
+        // the closure applies, value-snapshot, not by-reference capture.
         runScript(
             " SET rate=0.15\n" +
                 " SET discountFn = CLOSURE APPLYDISCOUNT() CAPTURING rate = rate\n" +

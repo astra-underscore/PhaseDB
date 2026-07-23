@@ -97,6 +97,17 @@ export function IndexesView({ activeGlobal }: { activeGlobal: string | null }) {
                   <div className="font-mono text-sm font-medium">
                     {idx.name}
                   </div>
+                  {/* What this index actually covers, e.g. ^ORDERS(*, "STATUS")
+                      with the wildcard position rendered as `*`. Previously
+                      only status/lastPath were shown, so there was no way to
+                      tell what an index was even indexing from this list. */}
+                  <div className="mt-0.5 truncate font-mono text-[11px] text-primary/80">
+                    ^{idx.globalName}(
+                    {Array.from({ length: idx.wildcardPosition + 1 }, (_, i) =>
+                      i === idx.wildcardPosition ? "*" : "…",
+                    ).join(", ")}
+                    )
+                  </div>
                   <div className="mt-0.5 truncate font-mono text-[11px] text-muted-foreground">
                     {idx.lastPath ?? "—"}
                   </div>
@@ -231,7 +242,7 @@ function CreateIndexDialog({
           </div>
           <div>
             <label className="text-xs text-muted-foreground">
-              Subscript pattern — starred position is indexed
+              Subscript pattern, starred position is indexed
             </label>
             <div className="mt-1 space-y-1.5">
               {segs.map((s, i) => (

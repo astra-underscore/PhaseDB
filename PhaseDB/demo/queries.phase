@@ -1,5 +1,5 @@
 ; -----------------------------------------------------------------------
-; Phase demo query script — read-only examples for demo/phase-demo.db
+; Phase demo query script, read-only examples for demo/phase-demo.db
 ;
 ; Assumes demo/seed.phase has already been loaded into this database.
 ; The DISCOUNT macro used below is defined by seed.phase and persists in
@@ -44,10 +44,36 @@ WRITE "Customer 3 email     = ",$GET(^CUSTOMERS(3,"EMAIL"),"[redacted via KILL]"
 WRITE "$DATA(^ORDERS(4))    = ",$DATA(^ORDERS(4)),"   (entire order subtree was killed)",!
 
 ; ---- Org chart edges (the underlying graph data) ------------------------
+; ^ORGCHART now nests two graphs under a graph-name subscript: "reporting"
+; (management tree + one cross-link) and "collab" (weighted). See seed.phase
+; for why, this demos PATH FROM/SHORTEST FROM's arbitrary subscript-prefix
+; support, not just a single flat graph.
 
-WRITE !,"-- Org chart: direct reports under employee 101 --",!
-FOR EACH REPORT IN ^ORGCHART(101,"EDGES") DO
+WRITE !,"-- Org chart (reporting): direct reports under employee 101 --",!
+FOR EACH REPORT IN ^ORGCHART("reporting",101,"EDGES") DO
 . WRITE "101 -> ",REPORT," (",^EMPLOYEES(REPORT,"NAME"),")",!
+
+; Edges in "reporting" point manager -> report (101->102->103->104, etc.),
+; so a DIRECTED path exists 101 -> 104 but NOT the reverse: there is no
+; edge anywhere pointing "up" the chart, so PATH FROM 104 TO 101 correctly
+; finds nothing to follow. UNDIRECTED widens neighbour discovery to also
+; follow edges pointing INTO the current vertex (at real per-step cost,
+; there's no reverse-edge index, so it scans siblings; see the console's
+; Graph tab for the tradeoff explained inline), which is what actually lets
+; a "who's above me in the chart" query succeed.
+
+WRITE !,"-- Org chart (reporting): 101 down to 104 (directed, succeeds) --",!
+WRITE "PATH FROM 101 TO 104 = ",PATH FROM ^ORGCHART("reporting",101) TO 104,!
+
+WRITE !,"-- Org chart (reporting): 104 up to 101, directed (fails on purpose) --",!
+WRITE "PATH FROM 104 TO 101 (directed)   = '",PATH FROM ^ORGCHART("reporting",104) TO 101,"' (empty: no edge points this way)",!
+WRITE "PATH FROM 104 TO 101 (UNDIRECTED) = ",PATH FROM ^ORGCHART("reporting",104) TO 101 UNDIRECTED,!
+
+WRITE !,"-- Org chart (collab): BFS vs weighted shortest, 104 -> 106 --",!
+WRITE "PATH FROM     (BFS, hop-count)  = ",PATH FROM ^ORGCHART("collab",104) TO 106,!
+WRITE "SHORTEST FROM (Dijkstra, weight)= ",SHORTEST FROM ^ORGCHART("collab",104) TO 106,!
+WRITE "(BFS takes the direct weight-10 hop; SHORTEST takes the three weight-1 hops instead)",!
+
 
 ; ---- Inventory + persisted MACLIB macro --------------------------------
 

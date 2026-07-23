@@ -26,20 +26,20 @@ import java.util.*;
 import java.util.regex.Pattern;
 
 /**
- * Phase DB engine — delta WAL storage model, M76 rewrite (format v4).
+ * Phase DB engine, delta WAL storage model, M76 rewrite (format v4).
  *
  * <h2>File layout</h2>
  * <pre>
  *   Bytes 0–7   : magic "PHASEDB\u0004"
- *   Bytes 8–15  : long — file offset of the most recent CHECKPOINT entry
+ *   Bytes 8–15  : long, file offset of the most recent CHECKPOINT entry
  *   Bytes 16+   : append-only typed-entry log
  *
  * Each log entry:
  *   [1 byte type] [4 byte big-endian length] [length bytes payload]
  *
- *   type 0x01  DATA        raw UTF-8 bytes of one M value (design doc §3.5 —
+ *   type 0x01  DATA        raw UTF-8 bytes of one M value (design doc §3.5,
  *                           values are plain strings, no codec needed), or blob bytes
- *   type 0x02  WAL_COMMIT  JSON {tx, ts, changes:[WalChange, ...]} — see
+ *   type 0x02  WAL_COMMIT  JSON {tx, ts, changes:[WalChange, ...]}, see
  *                           {@link WalChange} for the WRITE / POINT_KILL /
  *                           SUBTREE_KILL shapes
  *   type 0x03  CHECKPOINT  JSON snapshot (latest-revision-per-path index + CAS)
@@ -50,14 +50,14 @@ import java.util.regex.Pattern;
  * keyed by {@link SubscriptPath} instead of a flat record id, and
  * {@link WalChange} addresses one exact subscript path (or, for a subtree
  * kill, a frozen set of paths) instead of one Pick-style record. Pre-v4
- * databases are not readable by this build; there is no in-place migration —
+ * databases are not readable by this build; there is no in-place migration,
  * see the project's MIGRATION notes for the standalone conversion tool.
  *
  * <h2>Write protocol (atomic transaction)</h2>
  * <ol>
  *   <li>Append one type 0x01 DATA entry per WRITE change. Capture each
  *       entry's payload offset/length. POINT_KILL and SUBTREE_KILL changes
- *       have no DATA entry — there is nothing to write, only to mark absent.</li>
+ *       have no DATA entry, there is nothing to write, only to mark absent.</li>
  *   <li>Append one type 0x02 WAL_COMMIT entry referencing those offsets.</li>
  *   <li>{@code fsync}. Crash here-or-later → transaction is durable.</li>
  * </ol>
@@ -69,7 +69,7 @@ import java.util.regex.Pattern;
  *   <li>Seek to checkpoint pointer, parse the snapshot → in-memory index of
  *       latest Revision per (global, SubscriptPath).</li>
  *   <li>Scan forward from end of checkpoint; for each WAL_COMMIT, update the
- *       index. (DATA entries are skipped during replay — they're addressed by
+ *       index. (DATA entries are skipped during replay, they're addressed by
  *       offset from the commit.)</li>
  *   <li>Point reads return {@code index.filesFor(global).get(path)};
  *       tombstones return null. {@code $DATA} additionally checks the
@@ -81,22 +81,22 @@ import java.util.regex.Pattern;
  * <h2>Checkpoints</h2>
  * Checkpoints are written periodically (every {@link #CHECKPOINT_INTERVAL}
  * commits, or via {@link #checkpoint()}). They bound replay cost but never
- * truncate history — old WAL entries between {@code historyStart[global]} and
+ * truncate history, old WAL entries between {@code historyStart[global]} and
  * the latest checkpoint remain queryable through {@link #getHistory}.
  *
  * <h2>Thread safety</h2>
  * Per-instance {@code lock}. Public methods are synchronized; the
  * {@link Transaction} helper holds the lock for its whole lifetime. This is
  * what makes a {@code SUBTREE_KILL}'s affected-path computation safe (design
- * doc §3.7) — it happens inside {@code Transaction.commit()}, under this
+ * doc §3.7), it happens inside {@code Transaction.commit()}, under this
  * same lock, in the same critical section as every other expectation check,
  * so no concurrent commit can land between "compute affected paths" and
  * "apply them." The advisory, non-recursive {@code LOCK}/{@code UNLOCK}
  * mechanism (M's own {@code LOCK} command, implemented by {@link LockTable})
- * is a distinct, application-level concept layered on top of this — it does
+ * is a distinct, application-level concept layered on top of this, it does
  * not affect WAL replay correctness, only whether two routines' intended
  * operation order matches what they got. In particular, {@code killSubtree}
- * never consults the lock table — the documented §3.7 race between a
+ * never consults the lock table, the documented §3.7 race between a
  * subtree kill and a concurrently held fine-grained descendant lock is
  * accepted as-is, not engineered around.
  */
@@ -120,10 +120,10 @@ public class PhaseDB implements Closeable {
 
     /**
      * M global-name validity: a {@code ^} sigil (stripped by callers before
-     * reaching this layer — see {@link #checkGlobal}) followed by a letter,
+     * reaching this layer, see {@link #checkGlobal}) followed by a letter,
      * then any number of letters/digits/dots (design doc §7.2: dots are
      * legal, purely cosmetic namespace-organization characters with no
-     * semantic weight). Subscripts have NO such restriction at this layer —
+     * semantic weight). Subscripts have NO such restriction at this layer,
      * {@link Subscript#of} accepts any string, by design, since M subscripts
      * are unrestricted strings. The old Pick-style {@code ID_PAT}/{@code
      * FILE_PAT} record-id regexes are gone; they were a Pick/ENGLISH
@@ -146,7 +146,7 @@ public class PhaseDB implements Closeable {
      * {@code SubscriptPath} is used as a {@code Map} key inside
      * {@code Checkpoint.files}/{@code Checkpoint.truncated} (see those
      * fields' {@code @JsonSerialize(keyUsing=...)} annotations). Those
-     * field-level annotations only reach the FIELD's own declared map —
+     * field-level annotations only reach the FIELD's own declared map,
      * they don't propagate into a nested map's key type, so Jackson still
      * needs a key (de)serializer registered for {@code SubscriptPath}
      * itself, globally, on the mapper. Without this module registration,
@@ -179,7 +179,7 @@ public class PhaseDB implements Closeable {
     private int commitsSinceCheckpoint = 0;
     private final Object lock = new Object();
 
-    /** Advisory, non-recursive {@code LOCK}/{@code UNLOCK} table — design doc §3.7. */
+    /** Advisory, non-recursive {@code LOCK}/{@code UNLOCK} table, design doc §3.7. */
     private final LockTable lockTable = new LockTable();
 
     private PhaseDB(String filePath, RandomAccessFile raf, Checkpoint index) {
@@ -228,7 +228,7 @@ public class PhaseDB implements Closeable {
             long fileLn = raf.length();
             while (pos < fileLn) {
                 EntryHeader h = readHeaderSafe(raf, pos, fileLn);
-                if (h == null) break; // torn tail — ignore
+                if (h == null) break; // torn tail, ignore
                 if (h.type == TYPE_WAL_COMMIT) {
                     byte[] body = new byte[h.length];
                     raf.seek(h.payloadOffset);
@@ -238,7 +238,7 @@ public class PhaseDB implements Closeable {
                         wc = MAPPER.readValue(body, WalCommit.class);
                     } catch (IOException e) {
                         break;
-                    } // corrupt JSON — stop
+                    } // corrupt JSON, stop
                     if (!referencedDataValid(wc, fileLn)) break;
                     applyCommit(cp, wc);
                 }
@@ -256,7 +256,7 @@ public class PhaseDB implements Closeable {
         // A real M process's locks vanish when the process terminates; the
         // calling thread is this engine's stand-in for "process" (see
         // LockTable javadoc), so mirror that here. Locks held by OTHER
-        // threads against this same PhaseDB instance are untouched — only
+        // threads against this same PhaseDB instance are untouched, only
         // the closing thread's own holds are released.
         lockTable.releaseAll(Thread.currentThread());
         synchronized (lock) {
@@ -350,8 +350,8 @@ public class PhaseDB implements Closeable {
      * Apply a WAL commit's changes to a Checkpoint index in-memory.
      *
      * <p>For a {@code SUBTREE_KILL}, this tombstones exactly the paths listed
-     * in {@code c.affectedPaths} — the frozen set computed under the lock at
-     * commit time (see {@link Transaction#killSubtree}) — never re-derived by
+     * in {@code c.affectedPaths}, the frozen set computed under the lock at
+     * commit time (see {@link Transaction#killSubtree}), never re-derived by
      * re-running the subtree range query against {@code cp} here. Re-deriving
      * would happen to produce the same result during ordinary in-order replay
      * (since replay reaches this point with exactly the same prior state the
@@ -420,7 +420,7 @@ public class PhaseDB implements Closeable {
     }
 
     // -----------------------------------------------------------------------
-    // Write path — single-node convenience wrappers
+    // Write path, single-node convenience wrappers
     // -----------------------------------------------------------------------
 
     /** SET ^GLOBAL(path)=value, as a single-change transaction. */
@@ -442,7 +442,7 @@ public class PhaseDB implements Closeable {
         return set(global, path, value, null);
     }
 
-    /** KILL ^GLOBAL(path) where path has no descendants — tombstones exactly that one node. */
+    /** KILL ^GLOBAL(path) where path has no descendants, tombstones exactly that one node. */
     public boolean pointKill(String global, SubscriptPath path, Long expectedTx)
         throws IOException {
         synchronized (lock) {
@@ -467,7 +467,7 @@ public class PhaseDB implements Closeable {
         return pointKill(global, path, null);
     }
 
-    /** KILL ^GLOBAL(path) — tombstones path itself and every live descendant. */
+    /** KILL ^GLOBAL(path), tombstones path itself and every live descendant. */
     public int killSubtree(String global, SubscriptPath prefix)
         throws IOException {
         try (Transaction tx = beginTransaction()) {
@@ -489,15 +489,15 @@ public class PhaseDB implements Closeable {
      * Atomic multi-change transaction. One WAL commit, one fsync.
      *
      * <p>{@code set}/{@code pointKill} append their DATA/tombstone intent
-     * immediately (cheap, and harmless to roll back — see {@link #rollback}),
+     * immediately (cheap, and harmless to roll back, see {@link #rollback}),
      * the same pattern the pre-rewrite code used. {@code killSubtree} is
      * different: it cannot safely compute its affected-path set until inside
      * {@link #commit()}, under the same lock acquisition as every other
      * expectation/conflict check (see class-level javadoc and design doc
-     * §3.7) — so it only records the intent here, and the actual subtree
+     * §3.7), so it only records the intent here, and the actual subtree
      * range query + freeze happens at the start of {@code commit()}.
      *
-     * <p>Holds the database lock for its lifetime — close()/commit()/rollback()
+     * <p>Holds the database lock for its lifetime, close()/commit()/rollback()
      * release it. Always use in try-with-resources.
      */
     public final class Transaction implements AutoCloseable {
@@ -561,12 +561,12 @@ public class PhaseDB implements Closeable {
         }
 
         /**
-         * Stage a subtree kill. The affected-path set is NOT computed here —
+         * Stage a subtree kill. The affected-path set is NOT computed here,
          * only the (global, prefix) intent is recorded. Expansion happens in
          * {@link #commit()}. No {@code expectedTx} parameter: a subtree kill's
          * "current state" is the whole subtree, not one revision, so
          * first-writer-wins conflict checking doesn't apply to it the same
-         * way — callers needing to guard a subtree kill against concurrent
+         * way, callers needing to guard a subtree kill against concurrent
          * modification should hold an application-level {@code LOCK} on the
          * prefix instead (design doc §3.7 already documents this as the
          * accepted boundary of what storage-layer guarantees cover).
@@ -582,7 +582,7 @@ public class PhaseDB implements Closeable {
             ensureOpen();
             synchronized (lock) {
                 // Expand deferred subtree-kill intents now, under the same lock
-                // acquisition as the conflict checks and the final apply —
+                // acquisition as the conflict checks and the final apply,
                 // see class javadoc for why this ordering is load-bearing.
                 lastSubtreeKillCount = 0;
                 for (Map.Entry<
@@ -610,7 +610,7 @@ public class PhaseDB implements Closeable {
                         // frozen affectedPaths set, even when it never held an
                         // own live value itself (the common "branch node" case,
                         // e.g. KILL ^ORDERS(4) when only ^ORDERS(4,"STATUS")
-                        // etc. ever had values) — otherwise point-based history
+                        // etc. ever had values), otherwise point-based history
                         // and time-travel (getHistory/getAsOf/getMetaAsOf, which
                         // look a change up purely by affectedPaths membership)
                         // can NEVER discover that ^ORDERS(4) itself transitioned
@@ -619,7 +619,7 @@ public class PhaseDB implements Closeable {
                         // exact path. lastSubtreeKillCount deliberately still
                         // only counts genuinely-live paths destroyed, since the
                         // synthetic prefix inclusion isn't itself a destroyed
-                        // value — it's a bookkeeping entry recording that this
+                        // value, it's a bookkeeping entry recording that this
                         // exact path was this kill's target.
                         List<SubscriptPath> affectedPaths = prefixIsLive
                             ? liveAffected
@@ -673,7 +673,7 @@ public class PhaseDB implements Closeable {
         }
 
         /** Discards staged changes. Data entries already appended remain as orphan bytes
-         *  (harmless — no WAL commit references them). */
+         *  (harmless, no WAL commit references them). */
         public void rollback() {
             done = true;
             staged.clear();
@@ -697,7 +697,7 @@ public class PhaseDB implements Closeable {
     }
 
     // -----------------------------------------------------------------------
-    // LOCK / UNLOCK — advisory, non-recursive interlock (design doc §3.7)
+    // LOCK / UNLOCK, advisory, non-recursive interlock (design doc §3.7)
     // -----------------------------------------------------------------------
     //
     // This is purely an application-level cooperation mechanism: it does NOT
@@ -707,7 +707,7 @@ public class PhaseDB implements Closeable {
     // otherwise synchronous per caller.
 
     /**
-     * {@code LOCK +^GLOBAL(path)[:timeout]} — incremental acquire. Reentrant:
+     * {@code LOCK +^GLOBAL(path)[:timeout]}, incremental acquire. Reentrant:
      * a second acquire by the same calling thread on the same path just
      * deepens the hold, it never blocks on itself.
      *
@@ -737,7 +737,7 @@ public class PhaseDB implements Closeable {
     }
 
     /**
-     * {@code LOCK -^GLOBAL(path)} — incremental release. A no-op if the
+     * {@code LOCK -^GLOBAL(path)}, incremental release. A no-op if the
      * calling thread doesn't currently hold this path, exactly as real M
      * tolerates an unmatched {@code LOCK -ref}.
      */
@@ -746,7 +746,7 @@ public class PhaseDB implements Closeable {
     }
 
     /**
-     * {@code LOCK ^GLOBAL(path)[,...][:timeout]} — the bare, non-incremental
+     * {@code LOCK ^GLOBAL(path)[,...][:timeout]}, the bare, non-incremental
      * form. Releases every lock the calling thread currently holds, THEN
      * attempts to acquire exactly this new set as one batch (all-or-nothing).
      * Matches the 76 standard's documented deadlock-prone bare-LOCK shape;
@@ -767,7 +767,7 @@ public class PhaseDB implements Closeable {
         );
     }
 
-    /** {@code LOCK} with no arguments — release every lock the calling thread holds. */
+    /** {@code LOCK} with no arguments, release every lock the calling thread holds. */
     public void unlockAll() {
         lockTable.releaseAll(Thread.currentThread());
     }
@@ -783,20 +783,20 @@ public class PhaseDB implements Closeable {
     }
 
     // -----------------------------------------------------------------------
-    // Read path — current state
+    // Read path, current state
     // -----------------------------------------------------------------------
 
     /**
-     * GET ^GLOBAL(path) — the current live value, or {@code null} if undefined
+     * GET ^GLOBAL(path), the current live value, or {@code null} if undefined
      * (no live revision at exactly this path; this layer does not distinguish
-     * "never set" from "killed" — both are {@code null} here, matching design
+     * "never set" from "killed", both are {@code null} here, matching design
      * doc §2.5's single undefined concept). Values are returned as the plain
-     * UTF-8 string they were stored as (§3.5) — any further M-level numeric
+     * UTF-8 string they were stored as (§3.5), any further M-level numeric
      * coercion on read is the evaluator's job, not this layer's.
      *
      * <p>Callers implementing a bare M read (which must throw
      * {@code <UNDEFINED VARIABLE>} on absence, per §2.5) do that check
-     * themselves on a {@code null} result — this method itself never throws
+     * themselves on a {@code null} result, this method itself never throws
      * for "undefined," since {@code PhaseDB} is a storage layer, not a
      * language-semantics layer.
      */
@@ -830,7 +830,7 @@ public class PhaseDB implements Closeable {
      * The four-state {@code $DATA} result for {@code path} within {@code global}
      * (design doc §3.6): {@code 0} no value/no children, {@code 1} value only,
      * {@code 10} children only, {@code 11} both. Derived directly from the
-     * subtree-range primitive — no separate "has children" index is kept,
+     * subtree-range primitive, no separate "has children" index is kept,
      * since the range query is already O(subtree size), not O(whole global).
      */
     public int data(String global, SubscriptPath path) {
@@ -861,12 +861,12 @@ public class PhaseDB implements Closeable {
     }
 
     /**
-     * {@code $ORDER(^GLOBAL(path))} — the next sibling subscript at the same
+     * {@code $ORDER(^GLOBAL(path))}, the next sibling subscript at the same
      * depth as {@code path}'s own last segment, in {@link SubscriptPath}
      * collation order, or {@code null} if {@code path} is the last sibling.
      * {@code path} itself need not currently hold a live value (M's
      * {@code $ORDER} is defined purely in terms of subscript collation, not
-     * liveness of the starting point) — only the result is filtered to live
+     * liveness of the starting point), only the result is filtered to live
      * entries, skipping over tombstones and pure-sentinel entries.
      *
      * <h2>The empty-string starting sentinel</h2>
@@ -874,7 +874,7 @@ public class PhaseDB implements Closeable {
      * iteration from the empty string, meaning "before every real subscript
      * at this level, numeric or string alike." This is NOT the same claim as
      * "the empty string sorts before everything under {@link Subscript#ORDER}"
-     * — a genuinely STORED subscript of {@code ""} (e.g. {@code SET ^X("")=1}
+     *, a genuinely STORED subscript of {@code ""} (e.g. {@code SET ^X("")=1}
      * is legal M) still collates as an ordinary {@code StringSub}, after all
      * numerics, per Subscript.ORDER's documented rule. Conflating those two
      * would be wrong: it would silently reorder a real stored empty-string
@@ -885,7 +885,7 @@ public class PhaseDB implements Closeable {
      *
      * <p>This walks {@code immediateChildren} of {@code path.parent()} rather
      * than the whole global, so cost is proportional to siblings scanned, not
-     * to the global's total size — the laziness property design doc §3.1
+     * to the global's total size, the laziness property design doc §3.1
      * requires.
      */
     public SubscriptPath order(String global, SubscriptPath path) {
@@ -893,7 +893,7 @@ public class PhaseDB implements Closeable {
             // path.parent() returns an actual null only if path itself is the
             // zero-segment root, which is not a meaningful $ORDER starting
             // point (there is no "parent of the top level" to enumerate
-            // children of) — guard it explicitly rather than letting a stray
+            // children of), guard it explicitly rather than letting a stray
             // call silently misbehave.
             SubscriptPath parent = path.parent();
             if (parent == null) throw new IllegalArgumentException(
@@ -926,7 +926,7 @@ public class PhaseDB implements Closeable {
 
     /**
      * Every live immediate child of {@code path} within {@code global}, in
-     * {@link SubscriptPath} order — the batch counterpart to {@link #order},
+     * {@link SubscriptPath} order, the batch counterpart to {@link #order},
      * which is why it exists: a tree-browsing UI needs to expand one level
      * of the sparse tree (design doc §3.1) in a single call, not walk it one
      * sibling at a time via repeated {@code $ORDER} round trips. {@code path}
@@ -937,7 +937,7 @@ public class PhaseDB implements Closeable {
      * would get from {@link #data} on that child, computed here rather than
      * via a second call per child (this method already has the subtree scan
      * open). A child that is only a tombstone with no live descendants
-     * either (i.e. {@code $DATA} would be {@code 0}) is omitted entirely —
+     * either (i.e. {@code $DATA} would be {@code 0}) is omitted entirely,
      * there is nothing left to browse to.
      */
     public List<ChildInfo> listChildren(String global, SubscriptPath path) {
@@ -961,8 +961,8 @@ public class PhaseDB implements Closeable {
      * Time-traveled counterpart to {@link #listChildren} (handbook Part VII
      * sibling): every child of {@code path} as of {@code asOfTx}/{@code
      * asOfTs}, computed by replaying the WAL up to the cutoff into a scratch
-     * {@link Checkpoint} — same replay strategy {@link #dataAsOf} already
-     * uses — rather than re-deriving from live storage. This is what lets a
+     * {@link Checkpoint}, same replay strategy {@link #dataAsOf} already
+     * uses, rather than re-deriving from live storage. This is what lets a
      * tree-browsing UI (or {@code WRITE TREE ^[expr]GLOBAL(...)}) show a
      * node's children as they existed at a past point in time, e.g. an order
      * that has since been {@code KILL}ed still appearing under {@code
@@ -1002,7 +1002,7 @@ public class PhaseDB implements Closeable {
     /**
      * Every LIVE entry (the node's own value, if any, plus every live
      * descendant at any depth) at/under {@code prefix}, in {@link
-     * SubscriptPath} order — the primitive behind the {@code WRITE TREE}
+     * SubscriptPath} order, the primitive behind the {@code WRITE TREE}
      * language extension. Unlike {@link #listChildren}/{@link
      * #listChildrenAsOf} (one level, liveness only), this walks the WHOLE
      * subtree and returns each entry's actual value, since the point is to
@@ -1078,25 +1078,25 @@ public class PhaseDB implements Closeable {
 
     /**
      * Live entries in {@code global}, in {@link SubscriptPath} order,
-     * starting strictly after {@code after} — the chunked-scan primitive
+     * starting strictly after {@code after}, the chunked-scan primitive
      * secondary-index backfill is built on (design doc §11.4). {@code after}
      * is {@code null} (or {@link SubscriptPath#ROOT}) to start from the
      * beginning; passing back the last returned entry's own path as the next
      * call's {@code after} resumes exactly where the previous chunk left
      * off, which is what {@code IndexDecl}/{@code REBUILD INDEX} do between
-     * batches (§11.5) — including across a crash, since {@code LAST-PATH} is
+     * batches (§11.5), including across a crash, since {@code LAST-PATH} is
      * persisted precisely so a resumed backfill can call this method with
      * the same argument a from-scratch one would have reached eventually.
      *
      * <p>Deliberately bounded rather than an unbounded iterator: an
      * unbounded whole-global walk would hold {@link #lock} for the walk's
      * entire duration, blocking every other reader and writer until it
-     * finished — exactly the failure mode design doc §10.4 addressed for
+     * finished, exactly the failure mode design doc §10.4 addressed for
      * graph traversal via {@code LIMIT}, here addressed the same way, by
      * having the caller (backfill's own chunk loop) release and re-acquire
      * access between calls rather than this method holding it open-ended.
      *
-     * <p>Tombstoned and sentinel entries are skipped — only genuinely live
+     * <p>Tombstoned and sentinel entries are skipped, only genuinely live
      * values are returned, matching every other read path's ({@code get},
      * {@code data}, {@code order}) treatment of liveness. Returned in
      * ascending {@link SubscriptPath} order, the same order the WAL replay
@@ -1151,21 +1151,21 @@ public class PhaseDB implements Closeable {
     }
 
     // -----------------------------------------------------------------------
-    // Read path — history & time travel (WAL replay)
+    // Read path, history & time travel (WAL replay)
     // -----------------------------------------------------------------------
 
     /**
      * Full chronological history of (global, path). Scans WAL commit entries
      * from {@code historyStart[global]} (default {@link #DATA_START}) forward.
-     * Each matching change becomes one history entry — newest is the current
+     * Each matching change becomes one history entry, newest is the current
      * revision (the @CURRENT row in HISTORY mode).
      *
      * <p>A {@code SUBTREE_KILL} change "matches" {@code path} if {@code path}
-     * appears in that change's frozen {@code affectedPaths} list — i.e. this
+     * appears in that change's frozen {@code affectedPaths} list, i.e. this
      * exact path was one of the ones actually tombstoned by that kill, not
      * merely a path the kill's prefix happens to be an ancestor of (those are
      * the same set by construction, since {@code affectedPaths} was computed
-     * from exactly the subtree-range query at commit time — see
+     * from exactly the subtree-range query at commit time, see
      * {@link Transaction#killSubtree}).
      */
     public List<Map<String, Object>> getHistory(
@@ -1212,18 +1212,18 @@ public class PhaseDB implements Closeable {
 
     /**
      * Merged chronological history of {@code prefix} AND every one of its
-     * descendants — the subtree-scoped counterpart to {@link #getHistory}.
+     * descendants, the subtree-scoped counterpart to {@link #getHistory}.
      * Unlike {@link #getHistory} (scoped to one already-known path, so the
      * path itself doesn't need to be repeated per entry), a subtree can have
      * many different paths changing across its timeline, so every entry here
      * also carries which exact path it touched ({@code "path"}, typed
      * segments in the same shape {@code ApiServer.PathSegment} round-trips)
-     * — this is what lets a caller browsing e.g. {@code ^ORDERS}'s history
+     *, this is what lets a caller browsing e.g. {@code ^ORDERS}'s history
      * discover that order 4 was created then later killed, not just changes
      * to {@code ^ORDERS} itself.
      *
      * <p>A single physical {@code KILL} of an ancestor can contribute
-     * multiple entries here (one per live path it actually tombstoned) —
+     * multiple entries here (one per live path it actually tombstoned),
      * intentional: from the subtree's point of view, each of those
      * descendants really did transition from live to gone at that
      * transaction, and collapsing them into one row would make "what
@@ -1328,7 +1328,7 @@ public class PhaseDB implements Closeable {
      * Time-travel read (design doc §2.2, §2.5). Returns the value at
      * {@code path} as of {@code asOfTx} or {@code asOfTs} (exactly one must
      * be non-null), or {@code null} if no live revision exists at-or-before
-     * that point — including the case where the at-or-before revision is
+     * that point, including the case where the at-or-before revision is
      * itself a tombstone (point or subtree). Per §2.5 there is exactly one
      * undefined concept, used uniformly for "never existed" and "already
      * deleted by then" alike.
@@ -1387,7 +1387,7 @@ public class PhaseDB implements Closeable {
      * exist at deeper paths)"). Implemented by replaying the WAL up to the
      * cutoff into a scratch {@link Checkpoint} and delegating to the same
      * subtree-range logic {@link #data} uses live. This is O(history up to
-     * cutoff), not O(whole WAL) and not O(live-only laziness) — time travel
+     * cutoff), not O(whole WAL) and not O(live-only laziness), time travel
      * is inherently a replay operation, unlike the live-state primitives in
      * §3.1, which the design doc does not claim otherwise for.
      */
@@ -1512,7 +1512,7 @@ public class PhaseDB implements Closeable {
 
     /**
      * Drop dead chains (latest revision is a tombstone) from the in-memory
-     * index. WAL entries are NOT rewritten — history queries still see the
+     * index. WAL entries are NOT rewritten, history queries still see the
      * deletion, but {@code get}/{@code data}/{@code order} no longer see the
      * path.
      */
@@ -1546,11 +1546,11 @@ public class PhaseDB implements Closeable {
      * Advance {@code historyStart[global]} past every WAL commit whose tx &lt;
      * cutoffTx. Records a per-(global,path) truncation sentinel for any path
      * whose earliest visible revision is now &gt;= cutoffTx.
-     * Old WAL bytes are NOT physically removed — call {@link #vacuum} for that.
+     * Old WAL bytes are NOT physically removed, call {@link #vacuum} for that.
      *
      * <p>For a {@code SUBTREE_KILL} change being dropped from the window,
      * every path in its {@code affectedPaths} list counts toward
-     * {@code dropped} and gets a truncation sentinel — the kill touched all
+     * {@code dropped} and gets a truncation sentinel, the kill touched all
      * of them, same as if each had been an individual {@code POINT_KILL}.
      */
     public int truncateHistoryBefore(long cutoffTx, String global)
@@ -1659,7 +1659,7 @@ public class PhaseDB implements Closeable {
      *           any global {@code g} whose commit offset is &lt; {@code historyStart[g]};
      *           re-emit surviving changes with fresh DATA entries and remapped
      *           offsets (SUBTREE_KILL changes carry no DATA entry, so they are
-     *           copied through verbatim — only their commit's inclusion in the
+     *           copied through verbatim, only their commit's inclusion in the
      *           window matters); skip the commit entirely if all its changes
      *           are dropped</li>
      *       <li>for any (global, path) whose current revision was not covered by a
@@ -1715,7 +1715,7 @@ public class PhaseDB implements Closeable {
             try (RandomAccessFile tmp = new RandomAccessFile(tmpFile, "rw")) {
                 // ── Header ──────────────────────────────────────────────────
                 tmp.write(MAGIC.getBytes(StandardCharsets.UTF_8));
-                tmp.writeLong(DATA_START); // checkpoint pointer — updated last
+                tmp.writeLong(DATA_START); // checkpoint pointer, updated last
 
                 // Initial empty CHECKPOINT at DATA_START (required: open() expects
                 // the pointer to reference a valid checkpoint entry before the data).
@@ -1849,7 +1849,7 @@ public class PhaseDB implements Closeable {
                                 )
                             );
                         } else {
-                            // Tombstone — no data bytes; just preserve the revision marker.
+                            // Tombstone, no data bytes; just preserve the revision marker.
                             newFm.put(path, Revision.tombstone(cur.tx, cur.ts));
                         }
                     }
@@ -1961,7 +1961,7 @@ public class PhaseDB implements Closeable {
     }
 
     // -----------------------------------------------------------------------
-    // Blob (CAS) API — unchanged contract; blobs ride in TYPE_DATA entries
+    // Blob (CAS) API, unchanged contract; blobs ride in TYPE_DATA entries
     // -----------------------------------------------------------------------
 
     public String writeBlob(
@@ -1990,7 +1990,7 @@ public class PhaseDB implements Closeable {
                 !"application/octet-stream".equals(contentType)
             ) bm.contentType = contentType;
             bm.lastSeen = nowIso();
-            // Blob writes piggyback on the next checkpoint — but for now flush to be safe.
+            // Blob writes piggyback on the next checkpoint, but for now flush to be safe.
             fsync();
             commitsSinceCheckpoint++;
             if (
@@ -2173,7 +2173,7 @@ public class PhaseDB implements Closeable {
     }
 
     /**
-     * Validate a global name. Subscripts have no equivalent check —
+     * Validate a global name. Subscripts have no equivalent check,
      * {@link Subscript#of} accepts any string by design (M subscripts are
      * unrestricted), so there is no {@code checkId}/{@code validId} pair
      * anymore; that was a Pick-record-id convention, not an M one.

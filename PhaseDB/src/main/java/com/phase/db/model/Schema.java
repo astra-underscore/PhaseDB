@@ -20,12 +20,12 @@ import java.util.Objects;
  * system here is therefore a classification of the *string content*
  * rather than a boxed type:
  * <ul>
- *   <li>{@code STRING}  — any string value (the permissive default)</li>
- *   <li>{@code NUMERIC} — the string must be parseable as a number
+ *   <li>{@code STRING} , any string value (the permissive default)</li>
+ *   <li>{@code NUMERIC}, the string must be parseable as a number
  *       (i.e. {@code MValue.isNumeric} returns true)</li>
- *   <li>{@code INTEGER} — further restricted to an integer (no decimal)</li>
- *   <li>{@code BOOLEAN} — {@code "0"} or {@code "1"}</li>
- *   <li>{@code DATE}    — ISO-8601 date string, parseable by
+ *   <li>{@code INTEGER}, further restricted to an integer (no decimal)</li>
+ *   <li>{@code BOOLEAN}, {@code "0"} or {@code "1"}</li>
+ *   <li>{@code DATE}   , ISO-8601 date string, parseable by
  *       {@code Instant.parse}</li>
  * </ul>
  */

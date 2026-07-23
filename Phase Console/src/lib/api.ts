@@ -215,43 +215,28 @@ export function formatIndexTarget(global: string, starChain: PathSeg[]) {
 // Secondary index helpers (^_IDXMETA, handbook Part IX)
 // -------------------------------------------------------------------------
 
-const IDXMETA_GLOBAL = "_IDXMETA";
-
+/**
+ * Mirrors ApiServer.IndexEntry exactly. globalName/wildcardPosition answer
+ * "what does this index cover" (e.g. globalName="ORDERS", wildcardPosition=1
+ * for an index declared on ^ORDERS(id,*), position is 0-based over the
+ * declared subscript list, per Stmt.IndexDecl); status is
+ * BUILDING/READY/CORRUPT; lastPath is the backfill resume point, or null if
+ * the index hasn't committed a batch yet.
+ */
 export interface IndexMeta {
   name: string;
+  globalName: string;
+  wildcardPosition: number;
   status: string | null;
   lastPath: string | null;
 }
 
-async function readIndexMeta(name: string): Promise<IndexMeta> {
-  const [statusRes, lastPathRes] = await Promise.allSettled([
-    api.node(IDXMETA_GLOBAL, [{ segment: name }, { segment: "STATUS" }]),
-    api.node(IDXMETA_GLOBAL, [{ segment: name }, { segment: "LAST-PATH" }]),
-  ]);
-  return {
-    name,
-    status:
-      statusRes.status === "fulfilled" && statusRes.value.hasValue
-        ? statusRes.value.value
-        : null,
-    lastPath:
-      lastPathRes.status === "fulfilled" && lastPathRes.value.hasValue
-        ? lastPathRes.value.value
-        : null,
-  };
-}
-
 export const indexes = {
-  list: async (): Promise<IndexMeta[]> => {
-    let names: TreeNode[];
-    try {
-      names = await api.children(IDXMETA_GLOBAL, []);
-    } catch (e) {
-      if (/undefined|not found/i.test((e as Error).message)) return [];
-      throw e;
-    }
-    return Promise.all(names.map((n) => readIndexMeta(n.segment)));
-  },
+  // Single round trip: GET /api/indexes walks ^_IDXMETA server-side in one
+  // pass (ApiServer.listIndexes), replacing what used to be
+  // 1 (list names) + 2*N (status + lastPath per index) separate requests.
+  list: (): Promise<IndexMeta[]> =>
+    request<{ indexes: IndexMeta[] }>("/api/indexes").then((r) => r.indexes),
 
   create: (indexName: string, global: string, starChain: PathSeg[]) =>
     api.command(
@@ -271,4 +256,101 @@ export const indexes = {
     const keys = raw.length ? raw.split(",") : [];
     return { ok: true as const, keys };
   },
+};
+
+// -------------------------------------------------------------------------
+// Graph discovery/traversal (handbook §10: EDGE FROM/PATH FROM/SHORTEST FROM)
+// -------------------------------------------------------------------------
+//
+// There is no graph or vertex registry in PhaseDB, and EDGE FROM ^G(...) TO
+// dst accepts an arbitrary subscript path before appending "EDGES",dst, a
+// graph can be as shallow as ^G(vertex) (a single flat graph occupying the
+// whole global) or as deep as ^G(a,b,c,vertex). There is no fixed "graph
+// name" level, so discovery is a one-level-at-a-time scan from an arbitrary
+// path prefix, not a fixed two-level lookup. `truncated` tells you the scan
+// hit its limit; it is never a guarantee of completeness even when false,
+// since a vertex with zero outbound edges has nothing in storage to find it
+// by (see ApiServer's /api/graph/scan doc for the exact reasoning).
+
+export interface GraphScanEntry {
+  segment: string;
+  isVertex: boolean;
+  canDrillDown: boolean;
+}
+
+export interface GraphScanResult {
+  entries: GraphScanEntry[];
+  truncated: boolean;
+}
+
+export interface GraphPathResult {
+  ok: boolean;
+  error: string | null;
+  vertices: string[];
+  found: boolean;
+}
+
+export interface GraphEdge {
+  dst: string;
+  weight: string;
+}
+
+export interface GraphEdgesResult {
+  vertex: string;
+  edges: GraphEdge[];
+}
+
+export const graph = {
+  /**
+   * Scan one level under `global(...path)`, classifying each child as
+   * isVertex (has a real EDGES child) and/or canDrillDown (has children at
+   * all). `path` is the arbitrary-depth prefix scanned so far, [] scans
+   * from the global's root.
+   */
+  scan: (global: string, path: string[] = [], limit = 500) => {
+    const params = new URLSearchParams({ global, limit: String(limit) });
+    if (path.length) params.set("path", path.join(","));
+    return request<GraphScanResult>(`/api/graph/scan?${params.toString()}`);
+  },
+
+  /**
+   * One vertex's real outbound edges + weights, a direct read, not a
+   * traversal. This is what a node-link canvas needs to draw actual
+   * connections; scan() only tells you a vertex exists, not what it
+   * connects to.
+   */
+  edges: (global: string, path: string[], vertex: string) => {
+    const params = new URLSearchParams({ global, vertex });
+    if (path.length) params.set("path", path.join(","));
+    return request<GraphEdgesResult>(`/api/graph/edges?${params.toString()}`);
+  },
+
+  /**
+   * PATH FROM (BFS, unweighted) or SHORTEST FROM (Dijkstra) between two
+   * known vertices. `graphPath` is the same arbitrary-depth prefix scan()
+   * was called with when the vertex was discovered, [] for a flat graph.
+   * `undirected` additionally follows edges pointing INTO the current
+   * vertex, not just out of it, meaningfully more expensive per step since
+   * there's no reverse-edge index (a sibling scan under the hood, per
+   * ApiServer's doc), not a free toggle.
+   */
+  path: (
+    global: string,
+    graphPath: string[],
+    src: string,
+    dst: string,
+    opts: { shortest?: boolean; undirected?: boolean; limit?: number } = {},
+  ) =>
+    request<GraphPathResult>("/api/graph/path", {
+      method: "POST",
+      body: JSON.stringify({
+        global,
+        graphPath,
+        src,
+        dst,
+        shortest: !!opts.shortest,
+        undirected: !!opts.undirected,
+        limit: opts.limit ?? null,
+      }),
+    }),
 };

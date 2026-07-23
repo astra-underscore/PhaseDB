@@ -92,13 +92,22 @@ public sealed interface Expr {
     record VectorLiteral(java.util.List<Expr> components) implements Expr {}
 
     /**
-     * Graph traversal: {@code PATH FROM graphRef TO dst [LIMIT limit]}
-     * or {@code SHORTEST FROM graphRef TO dst [LIMIT limit]}.
+     * Graph traversal: {@code PATH FROM graphRef TO dst [UNDIRECTED] [LIMIT limit]}
+     * or {@code SHORTEST FROM graphRef TO dst [UNDIRECTED] [LIMIT limit]}.
+     * {@code undirected} widens neighbour discovery at each traversal step
+     * to also follow edges pointing INTO the current vertex, not just ones
+     * pointing out of it — there is no reverse-edge index (design doc §10:
+     * only outbound {@code EDGES} children are ever stored), so this comes
+     * at real cost: an undirected step scans every sibling vertex under the
+     * same graph prefix rather than a single direct subscript lookup. See
+     * {@code Interpreter.neighbours}'s doc for the exact mechanism and its
+     * complexity.
      */
     record PathQuery(
         Expr.GlobalRef graphRef,
         Expr dst,
         boolean shortest,
+        boolean undirected,
         Expr limit
     ) implements Expr {}
 

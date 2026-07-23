@@ -63,93 +63,105 @@
 
 :root {
   --radius: 0.625rem;
-  /* Light — cool paper */
-  --background: oklch(0.985 0.005 285);
-  --foreground: oklch(0.18 0.03 275);
+  /* Light mode — neutral near-white base (no purple tint), single royal-blue
+     accent. Rebased from the old cool-lavender palette (oklch(0.985 0.005 285)
+     etc, hue ~285 = purple) to true neutral gray (hue/chroma irrelevant at
+     chroma 0 — using hue 89.9 by convention, matching what a hex->oklch
+     round-trip produces for true grays) plus oklch(0.478 0.220 267.3), the
+     exact conversion of #2947D6 (see theme.jsx's LIGHT.violet) — hue ~267
+     is genuine blue, deliberately nowhere near the old palette's purple 285. */
+  --background: oklch(1 0 0);
+  --foreground: oklch(0.2 0 89.9);
   --card: oklch(1 0 0);
-  --card-foreground: oklch(0.18 0.03 275);
-  --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.18 0.03 275);
-  --primary: oklch(0.55 0.22 285);
-  --primary-foreground: oklch(0.99 0.005 285);
-  --secondary: oklch(0.955 0.01 285);
-  --secondary-foreground: oklch(0.25 0.04 285);
-  --muted: oklch(0.955 0.01 285);
-  --muted-foreground: oklch(0.5 0.03 275);
-  --accent: oklch(0.94 0.03 285);
-  --accent-foreground: oklch(0.25 0.05 285);
-  --destructive: oklch(0.6 0.22 25);
-  --destructive-foreground: oklch(0.99 0.005 25);
-  --border: oklch(0.9 0.015 285);
-  --input: oklch(0.9 0.015 285);
-  --ring: oklch(0.55 0.22 285);
-  --success: oklch(0.62 0.15 155);
-  --warning: oklch(0.75 0.14 85);
-  --code-bg: oklch(0.96 0.008 275);
-  --syntax-keyword: oklch(0.55 0.18 220);
-  --syntax-dml: oklch(0.6 0.22 340);
-  --syntax-string: oklch(0.55 0.17 155);
-  --syntax-number: oklch(0.55 0.2 245);
-  --syntax-pseudo: oklch(0.6 0.15 85);
-  --syntax-operator: oklch(0.6 0.22 25);
+  --card-foreground: oklch(0.2 0 89.9);
+  --popover: oklch(0.976 0 89.9);
+  --popover-foreground: oklch(0.2 0 89.9);
+  --primary: oklch(0.478 0.22 267.3);
+  --primary-foreground: oklch(1 0 89.9);
+  --secondary: oklch(0.955 0 89.9);
+  --secondary-foreground: oklch(0.2 0 89.9);
+  --muted: oklch(0.967 0 89.9);
+  --muted-foreground: oklch(0.439 0 89.9);
+  --accent: oklch(0.937 0 89.9);
+  --accent-foreground: oklch(0.2 0 89.9);
+  --destructive: oklch(0.577 0.215 27.3);
+  --destructive-foreground: oklch(1 0 27.3);
+  --border: oklch(0.907 0 89.9);
+  --input: oklch(0.907 0 89.9);
+  --ring: oklch(0.478 0.22 267.3);
+  --success: oklch(0.527 0.137 150.1);
+  --warning: oklch(0.524 0.106 79.9);
+  --code-bg: oklch(0.967 0 89.9);
+  --syntax-keyword: oklch(0.609 0.111 221.7);
+  --syntax-dml: oklch(0.591 0.257 322.9);
+  --syntax-string: oklch(0.596 0.127 163.2);
+  --syntax-number: oklch(0.478 0.22 267.3);
+  --syntax-pseudo: oklch(0.524 0.106 79.9);
+  --syntax-operator: oklch(0.577 0.215 27.3);
   --chart-1: oklch(0.646 0.222 41.116);
   --chart-2: oklch(0.6 0.118 184.704);
   --chart-3: oklch(0.398 0.07 227.392);
   --chart-4: oklch(0.828 0.189 84.429);
   --chart-5: oklch(0.769 0.188 70.08);
-  --sidebar: oklch(0.984 0.003 247.858);
-  --sidebar-foreground: oklch(0.129 0.042 264.695);
-  --sidebar-primary: oklch(0.208 0.042 265.755);
-  --sidebar-primary-foreground: oklch(0.984 0.003 247.858);
-  --sidebar-accent: oklch(0.968 0.007 247.896);
-  --sidebar-accent-foreground: oklch(0.208 0.042 265.755);
-  --sidebar-border: oklch(0.929 0.013 255.508);
-  --sidebar-ring: oklch(0.704 0.04 256.788);
+  --sidebar: oklch(0.976 0 89.9);
+  --sidebar-foreground: oklch(0.2 0 89.9);
+  --sidebar-primary: oklch(0.478 0.22 267.3);
+  --sidebar-primary-foreground: oklch(1 0 89.9);
+  --sidebar-accent: oklch(0.955 0 89.9);
+  --sidebar-accent-foreground: oklch(0.2 0 89.9);
+  --sidebar-border: oklch(0.907 0 89.9);
+  --sidebar-ring: oklch(0.478 0.22 267.3);
 }
 
 .dark {
-  /* Dark — Phase Console signature */
-  --background: oklch(0.16 0.04 285);
-  --foreground: oklch(0.96 0.01 285);
-  --card: oklch(0.19 0.045 285);
-  --card-foreground: oklch(0.96 0.01 285);
-  --popover: oklch(0.2 0.05 285);
-  --popover-foreground: oklch(0.96 0.01 285);
-  --primary: oklch(0.7 0.19 290);
-  --primary-foreground: oklch(0.15 0.04 285);
-  --secondary: oklch(0.23 0.05 285);
-  --secondary-foreground: oklch(0.96 0.01 285);
-  --muted: oklch(0.23 0.045 285);
-  --muted-foreground: oklch(0.68 0.03 285);
-  --accent: oklch(0.27 0.06 285);
-  --accent-foreground: oklch(0.96 0.01 285);
-  --destructive: oklch(0.65 0.22 25);
-  --destructive-foreground: oklch(0.99 0.01 25);
-  --border: oklch(1 0 0 / 10%);
+  /* Dark mode — true neutral near-black base (chroma 0), replacing the old
+     signature's purple-tinted oklch(0.16 0.04 285) etc (hue 285 = purple,
+     baked into the BACKGROUND itself, not just an accent — exactly the
+     thing this rebase corrects). Values below are exact hex->oklch
+     conversions of theme.jsx's new DARK palette, so both halves of the
+     app (this Tailwind side, and the inline-style PhaseConsole.jsx/
+     Dialogs.jsx side) resolve to the identical colors. */
+  --background: oklch(0.145 0 89.9);
+  --foreground: oklch(0.961 0 89.9);
+  --card: oklch(0.218 0 89.9);
+  --card-foreground: oklch(0.961 0 89.9);
+  --popover: oklch(0.244 0 89.9);
+  --popover-foreground: oklch(0.961 0 89.9);
+  --primary: oklch(0.558 0.243 268.1);
+  --primary-foreground: oklch(1 0 89.9);
+  --secondary: oklch(0.26 0 89.9);
+  --secondary-foreground: oklch(0.961 0 89.9);
+  --muted: oklch(0.26 0 89.9);
+  --muted-foreground: oklch(0.686 0 89.9);
+  --accent: oklch(0.285 0 89.9);
+  --accent-foreground: oklch(0.961 0 89.9);
+  --destructive: oklch(0.693 0.169 15.0);
+  --destructive-foreground: oklch(0.145 0 15.0);
+  --border: oklch(1 0 0 / 8%);
   --input: oklch(1 0 0 / 12%);
-  --ring: oklch(0.7 0.19 290);
-  --success: oklch(0.7 0.17 155);
-  --warning: oklch(0.8 0.15 85);
-  --code-bg: oklch(0.14 0.04 285);
-  --syntax-keyword: oklch(0.75 0.15 220);
-  --syntax-dml: oklch(0.75 0.2 340);
-  --syntax-string: oklch(0.75 0.17 155);
-  --syntax-number: oklch(0.72 0.17 245);
-  --syntax-pseudo: oklch(0.85 0.14 85);
-  --syntax-operator: oklch(0.72 0.2 25);
+  --ring: oklch(0.558 0.243 268.1);
+  --success: oklch(0.712 0.164 154.1);
+  --warning: oklch(0.795 0.145 83.9);
+  --code-bg: oklch(0.191 0 89.9);
+  --syntax-keyword: oklch(0.797 0.134 211.5);
+  --syntax-dml: oklch(0.725 0.175 349.8);
+  --syntax-string: oklch(0.773 0.153 163.2);
+  --syntax-number: oklch(0.558 0.243 268.1);
+  --syntax-pseudo: oklch(0.795 0.145 83.9);
+  --syntax-operator: oklch(0.711 0.166 22.2);
   --chart-1: oklch(0.488 0.243 264.376);
   --chart-2: oklch(0.696 0.17 162.48);
   --chart-3: oklch(0.769 0.188 70.08);
   --chart-4: oklch(0.627 0.265 303.9);
   --chart-5: oklch(0.645 0.246 16.439);
-  --sidebar: oklch(0.208 0.042 265.755);
-  --sidebar-foreground: oklch(0.984 0.003 247.858);
-  --sidebar-primary: oklch(0.488 0.243 264.376);
-  --sidebar-primary-foreground: oklch(0.984 0.003 247.858);
-  --sidebar-accent: oklch(0.279 0.041 260.031);
-  --sidebar-accent-foreground: oklch(0.984 0.003 247.858);
+  --sidebar: oklch(0.191 0 89.9);
+  --sidebar-foreground: oklch(0.961 0 89.9);
+  --sidebar-primary: oklch(0.558 0.243 268.1);
+  --sidebar-primary-foreground: oklch(1 0 89.9);
+  --sidebar-accent: oklch(0.26 0 89.9);
+  --sidebar-accent-foreground: oklch(0.961 0 89.9);
   --sidebar-border: oklch(1 0 0 / 10%);
-  --sidebar-ring: oklch(0.551 0.027 264.364);
+  --sidebar-ring: oklch(0.558 0.243 268.1);
 }
 
 @layer base {

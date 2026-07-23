@@ -12,7 +12,7 @@ import java.util.TreeMap;
  * <p>This is the single primitive both subtree {@code KILL} (tombstone every
  * entry in the range) and one-level {@code $ORDER} traversal (children
  * immediately below a prefix, filtered by depth) are built on top of.
- * Neither operation is implemented here — this class only provides the
+ * Neither operation is implemented here, this class only provides the
  * range itself; callers decide what to do with it.
  */
 public final class GlobalRanges {
@@ -21,7 +21,7 @@ public final class GlobalRanges {
 
     /**
      * Return the contiguous range {@code [prefix, prefix.subtreeUpperBound())}
-     * from {@code revisions} — i.e. {@code prefix} itself (if present) and
+     * from {@code revisions}, i.e. {@code prefix} itself (if present) and
      * every one of its descendants, in {@link SubscriptPath} order.
      *
      * <p>The returned map is a live view backed by {@code revisions} (standard
@@ -29,7 +29,7 @@ public final class GlobalRanges {
      * through to the underlying map, and vice versa. Callers performing a
      * subtree {@code KILL} can iterate-and-tombstone (or, since this is a
      * view, {@code clear()} it directly if tombstoning means removal rather
-     * than marking deleted — see {@code Revision.tombstone} for which
+     * than marking deleted, see {@code Revision.tombstone} for which
      * convention this codebase uses).
      */
     public static <V> NavigableMap<SubscriptPath, V> subtree(

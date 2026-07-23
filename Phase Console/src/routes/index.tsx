@@ -3,16 +3,18 @@ import * as React from "react";
 import { Sidebar } from "../components/console/Sidebar";
 import { DocumentsView } from "../components/console/DocumentsView";
 import { SchemaView } from "../components/console/SchemaView";
+import { GraphView } from "../components/console/GraphView";
 import { IndexesView } from "../components/console/IndexesView";
 import { CommandConsole } from "../components/console/CommandConsole";
 import { SettingsDialog } from "../components/console/SettingsDialog";
+import { FlowchartView } from "../components/console/FlowchartView";
 import {
   Tabs,
   TabsList,
   TabsTrigger,
   TabsContent,
 } from "../components/ui/tabs";
-import { Database, FileText, ScanSearch, ListTree, Terminal } from "lucide-react";
+import { Database, FileText, ScanSearch, ListTree, Terminal, Waypoints, TrendingUpDown, GitBranch } from "lucide-react";
 
 export const Route = createFileRoute("/")({
   component: Index,
@@ -58,13 +60,21 @@ function Index() {
                 <FileText className="size-3.5" />
                 <span className="ml-1">Documents</span>
               </TabsTrigger>
-              <TabsTrigger value="schema" disabled={!global}>
+              <TabsTrigger value="structure" disabled={!global}>
                 <ScanSearch className="size-3.5" />
-                <span className="ml-1">Schema</span>
+                <span className="ml-1">Structure</span>
+              </TabsTrigger>
+              <TabsTrigger value="graph">
+                <Waypoints className="size-3.5" />
+                <span className="ml-1">Graph</span>
               </TabsTrigger>
               <TabsTrigger value="indexes">
                 <ListTree className="size-3.5" />
                 <span className="ml-1">Indexes</span>
+              </TabsTrigger>
+              <TabsTrigger value="flow">
+                <GitBranch className="size-3.5"/>
+                <span className="ml-1">Builder</span>
               </TabsTrigger>
               <TabsTrigger value="command">
                 <Terminal className="size-3.5" />
@@ -86,7 +96,14 @@ function Index() {
               )}
             </TabsContent>
             <TabsContent
-              value="schema"
+              value="graph"
+              className="m-0 h-full data-[state=inactive]:hidden"
+              forceMount
+            >
+              <GraphView />
+            </TabsContent>
+            <TabsContent
+              value="structure"
               className="m-0 h-full data-[state=inactive]:hidden"
               forceMount
             >
@@ -98,6 +115,13 @@ function Index() {
               forceMount
             >
               <IndexesView activeGlobal={global} />
+            </TabsContent>
+            <TabsContent
+              value="flow"
+              className="m-0 h-full data-[state=inactive]:hidden"
+              forceMount
+            >
+              <FlowchartView />
             </TabsContent>
             <TabsContent
               value="command"

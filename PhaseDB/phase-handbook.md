@@ -1282,7 +1282,7 @@ phase# ^ORDERS(1,"PRICE")
 - **Bare expressions are evaluated and echoed automatically**, utop-style.
   A line that ISN'T a recognized statement, but that stands entirely on
   its own as one complete Phase expression, has its value printed with a
-  `- : ` prefix instead of showing a `<NOTIMPL>`/`<SYNTAX>` error — see
+  `- : ` prefix instead of showing a `<NOTIMPL>`/`<SYNTAX>` error, see
   `^ORDERS(1,"PRICE")` above, no `WRITE` needed. This never shadows a real
   command: the ordinary statement pipeline always runs first, so `QUIT`,
   `NEW`, a tag definition, a registered MACLIB macro, etc. all behave

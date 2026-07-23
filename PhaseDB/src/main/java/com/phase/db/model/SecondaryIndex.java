@@ -11,10 +11,10 @@ import java.util.Objects;
  * </pre>
  * Where:
  * <ul>
- *   <li>{@code indexName}  — unique name of this index</li>
- *   <li>{@code value}      — the indexed value (the subscript at
+ *   <li>{@code indexName} , unique name of this index</li>
+ *   <li>{@code value}     , the indexed value (the subscript at
  *       {@code subscriptPosition} in the source path)</li>
- *   <li>{@code primaryKey} — the remaining subscripts identifying the source row</li>
+ *   <li>{@code primaryKey}, the remaining subscripts identifying the source row</li>
  * </ul>
  *
  * <p>This is a pure descriptor; all maintenance logic lives in

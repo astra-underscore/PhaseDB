@@ -9,22 +9,22 @@ import java.util.List;
  * {@link SubscriptPathKeySerializer}/{@link SubscriptPathKeyDeserializer}),
  * as a plain field encoding inside {@link WalChange}, and directly by
  * {@code PhaseDB}'s replay logic when expanding a {@code SUBTREE_KILL}'s
- * frozen {@code affectedPaths} list — hence public rather than
+ * frozen {@code affectedPaths} list, hence public rather than
  * package-private, despite being purely a storage-format detail.
  *
  * <p>Format: segments joined by {@code \u0001} (a byte that cannot appear in
  * any subscript value reaching this layer, since M subscript strings are
  * ordinary printable text), each segment prefixed with {@code N} (numeric)
  * or {@code S} (string) so the round-trip preserves the numeric/string
- * distinction exactly — re-deriving it via {@link Subscript#of} on the bare
+ * distinction exactly, re-deriving it via {@link Subscript#of} on the bare
  * text would be lossy for non-canonical numeric-looking strings (e.g. it
  * would reclassify {@code "1.0"} as a string when it was already a string,
  * which happens to be correct, but would also silently "fix up" a numeric
- * segment whose raw form had drifted from canonical — better to never rely
+ * segment whose raw form had drifted from canonical, better to never rely
  * on re-derivation for the numeric case at all).
  *
  * <p>Must never be used to encode a {@link SubscriptPath} created via
- * {@link SubscriptPath#subtreeUpperBound()} — that sentinel form is a
+ * {@link SubscriptPath#subtreeUpperBound()}, that sentinel form is a
  * subMap-query helper only, never a real stored key or WAL value.
  */
 public final class SubscriptPathCodec {

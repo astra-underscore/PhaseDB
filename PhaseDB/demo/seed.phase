@@ -1,24 +1,5 @@
 ; -----------------------------------------------------------------------
-; Phase demo dataset — "PhaseMart"
-;
-; Builds a small but reasonably realistic sparse-tree dataset: customers,
-; an inventory, orders with nested line items, an employee org chart (for
-; the graph commands), a secondary index on order status, one MACLIB
-; macro, and a handful of edits/kills at the end so the History panel and
-; Time Travel dialog in the web console have real, meaningful revisions
-; to show off, not just a single flat snapshot.
-;
-; Run this against a fresh (or existing) database with the REPL:
-;
-;   java -jar phase-db-<version>.jar demo/phase-demo.db demo/seed.phase
-;
-; (Piping stdin from /dev/null makes it load the script and exit cleanly
-; instead of dropping into an interactive prompt — see demo/README.md.)
-;
-; NOTE: this whole file is loaded as a single chunk, so it deliberately
-; does not *call* the macro it defines below — DEFINE MACRO and any line
-; that calls it must be separate parse/execution passes (handbook Part
-; VI §2). Try the macro interactively afterward; see demo/queries.md.
+; Phase demo dataset, "PhaseMart"
 ; -----------------------------------------------------------------------
 
 ; ---- Customers ---------------------------------------------------------
@@ -116,6 +97,21 @@ SET ^ORDERS(6,"LINES",1,"QTY")="2"
 SET ^ORDERS(6,"LINES",1,"PRICE")="24.50"
 
 ; ---- Employees + an org chart, for EDGE/PATH/SHORTEST -------------------
+;
+; ^ORGCHART nests two independent graphs under a graph-name subscript
+; (^ORGCHART(graphName, vertex, "EDGES", dst) = weight) rather than using
+; the whole global as one flat graph, this demos PATH FROM/SHORTEST FROM's
+; support for an arbitrary subscript prefix before the vertex, and gives
+; the console's graph browser more than one thing to discover when scanning
+; ^ORGCHART: two graph names to drill into, not just a bare vertex list.
+;
+; "reporting" is the management tree above, PLUS one cross-link (105->106)
+; so it's a real graph, not a tree PATH FROM would trivially walk upward.
+; "collab" is a second, separate, WEIGHTED graph over the same employees,
+; a direct heavy-traffic link vs. a longer light one, specifically so
+; SHORTEST FROM (Dijkstra) finds a different, better route than PATH FROM
+; (BFS) would for the exact same FROM/TO pair, which is the whole point of
+; having both traversal modes in the console's UI.
 
 SET ^EMPLOYEES(101,"NAME")="Frances Allen"
 SET ^EMPLOYEES(101,"TITLE")="CEO"
@@ -140,11 +136,27 @@ SET ^EMPLOYEES(106,"NAME")="Karen Sparck Jones"
 SET ^EMPLOYEES(106,"TITLE")="VP Research"
 SET ^EMPLOYEES(106,"MANAGER")="101"
 
-EDGE FROM ^ORGCHART(101) TO 102
-EDGE FROM ^ORGCHART(102) TO 103
-EDGE FROM ^ORGCHART(103) TO 104
-EDGE FROM ^ORGCHART(103) TO 105
-EDGE FROM ^ORGCHART(101) TO 106
+; -- "reporting": management tree + one cross-link (105 -> 106) -----------
+
+EDGE FROM ^ORGCHART("reporting",101) TO 102
+EDGE FROM ^ORGCHART("reporting",102) TO 103
+EDGE FROM ^ORGCHART("reporting",103) TO 104
+EDGE FROM ^ORGCHART("reporting",103) TO 105
+EDGE FROM ^ORGCHART("reporting",101) TO 106
+EDGE FROM ^ORGCHART("reporting",105) TO 106
+
+; -- "collab": weighted collaboration graph over the same six people ------
+; 104 -> 106 direct is a long, low-bandwidth link (weight 10) vs. the
+; 104 -> 105 -> 103 -> 106 route, which is three short, well-worn hops
+; (weight 1 each = 3 total), SHORTEST FROM should prefer the 3-hop route
+; over the 1-hop one, which PATH FROM (BFS, hop-count only) would not.
+
+EDGE FROM ^ORGCHART("collab",104) TO 105 WEIGHT 1
+EDGE FROM ^ORGCHART("collab",105) TO 103 WEIGHT 1
+EDGE FROM ^ORGCHART("collab",103) TO 106 WEIGHT 1
+EDGE FROM ^ORGCHART("collab",104) TO 106 WEIGHT 10
+EDGE FROM ^ORGCHART("collab",106) TO 101 WEIGHT 2
+EDGE FROM ^ORGCHART("collab",101) TO 102 WEIGHT 2
 
 ; ---- Secondary index on order status, for $INDEXLOOKUP -------------------
 ; Declared after the orders above already exist, so this line also
@@ -152,13 +164,13 @@ EDGE FROM ^ORGCHART(101) TO 106
 
 INDEX ON ^ORDERS(*,"STATUS") AS orderStatusIdx
 
-; ---- One MACLIB macro (defined only — see the note at the top) ----------
+; ---- One MACLIB macro (defined only, see the note at the top) ----------
 
 DEFINE MACRO DISCOUNT ON &PRICE BY &PCT AS "&PRICE-(&PRICE*&PCT/100)"
 
 ; ---- A few edits/kills, so there's real history to browse ----------------
 ; Order 2 gets fulfilled; order 5 gets cancelled before shipping; order 4
-; is dropped entirely; and a customer's email is redacted on request —
+; is dropped entirely; and a customer's email is redacted on request,
 ; a point-kill next to order 4's subtree-kill, so both KILL shapes show up
 ; in the demo (handbook §9: point- vs. subtree-kill, decided automatically
 ; by whether the target has live descendants).

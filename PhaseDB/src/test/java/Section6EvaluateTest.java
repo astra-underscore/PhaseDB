@@ -13,7 +13,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 /**
  * Functional coverage for design doc §6 (EVALUATE): switch mode,
  * condition-chain mode, ALSO multi-subject tuple matching, and WHERE
- * guards. Path-shape WHEN clauses (§6.3) are not covered — see
+ * guards. Path-shape WHEN clauses (§6.3) are not covered, see
  * Stmt.WhenTest's class doc for why that piece is deliberately deferred.
  */
 public class Section6EvaluateTest {

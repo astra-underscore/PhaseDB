@@ -6,7 +6,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * Tests for {@link Subscript}, {@link SubscriptPath}, and
- * {@link SubscriptPathCodec} — pure logic, no I/O.
+ * {@link SubscriptPathCodec}, pure logic, no I/O.
  */
 class SubscriptTest {
 
@@ -52,7 +52,7 @@ class SubscriptTest {
     }
 
     @Test void nonCanonical_negativeZero() {
-        // "-0" is not a canonical number in M — there is only one zero
+        // "-0" is not a canonical number in M, there is only one zero
         assertString("-0");
     }
 
@@ -116,7 +116,7 @@ class SubscriptTest {
     }
 
     @Test void stringsWithNumericLookSortLexicographically() {
-        // "1.0" and "01" are both strings — lexicographic order
+        // "1.0" and "01" are both strings, lexicographic order
         Subscript s01  = Subscript.of("01");
         Subscript s10  = Subscript.of("1.0");
         // "01" < "1.0" lex (compare char by char: '0' < '1')
@@ -157,7 +157,7 @@ class SubscriptTest {
     }
 
     @Test void numericSubscriptSortsBeforeStringSubscript() {
-        // ^X(1) < ^X("A") — numeric keys sort before string keys at the same depth
+        // ^X(1) < ^X("A"), numeric keys sort before string keys at the same depth
         SubscriptPath num = SubscriptPath.of(List.of(Subscript.of("1")));
         SubscriptPath str = SubscriptPath.of(List.of(Subscript.of("A")));
         assertTrue(num.compareTo(str) < 0);

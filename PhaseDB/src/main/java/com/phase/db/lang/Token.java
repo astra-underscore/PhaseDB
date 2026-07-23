@@ -8,12 +8,12 @@ package com.phase.db.lang;
  * don't share: a single space separates a command from its argument list; a
  * command taking zero arguments must still be followed by a space, and then
  * a <em>second</em> space before the next command on the line (see
- * {@code mumpy}'s primer, cited in the implementation notes — "commands
+ * {@code mumpy}'s primer, cited in the implementation notes, "commands
  * which accept zero arguments should still be followed by one space and, if
  * followed by another command... would be followed by the space that would
  * normally separate the next command and the previous command's argument
  * list"). That means run-length of consecutive spaces is semantically load
- * bearing, not incidental formatting — so the tokenizer reports
+ * bearing, not incidental formatting, so the tokenizer reports
  * {@link Type#SEP} with the exact space count rather than silently
  * discarding whitespace the way most lexers do. The parser is what decides
  * "one space here means start of an argument list" vs. "two spaces here
@@ -22,7 +22,7 @@ package com.phase.db.lang;
  * <h2>Why {@code ^} and {@code [} are separate tokens</h2>
  * The bracket time-travel form {@code ^[expr]GLOBAL(...)} (design doc §2.1)
  * is only special when the bracket immediately follows the global sigil
- * with zero intervening characters — {@code [} is also the ordinary M
+ * with zero intervening characters, {@code [} is also the ordinary M
  * "contains" relational operator everywhere else in an expression. Rather
  * than have the tokenizer guess intent, it emits plain {@code CARET} and
  * {@code LBRACKET} tokens with accurate source offsets; the expression
@@ -46,14 +46,14 @@ public final class Token {
         RBRACE,         // '}' for interpolation end
 
         // Names
-        NAME,           // bare name: letters/digits/% , first char letter or '%' — could be a
+        NAME,           // bare name: letters/digits/% , first char letter or '%', could be a
                          // command word, an intrinsic-without-$, or (after caret) a global name
         LOCAL,          // local variable name (same charset as NAME; distinguished by position,
-                         // not lexically — parser decides). Tokenizer always emits NAME; this
+                         // not lexically, parser decides). Tokenizer always emits NAME; this
                          // enum value is reserved for parser-level reclassification, not emitted
                          // by the tokenizer itself.
-        INTRINSIC,      // '$NAME' — system variable or function, e.g. $DATA, $ORDER, $TEST
-        SVN,            // '^$NAME' — special variable name (e.g. future ^$LOCK, ^$JOB) — lexed
+        INTRINSIC,      // '$NAME', system variable or function, e.g. $DATA, $ORDER, $TEST
+        SVN,            // '^$NAME', special variable name (e.g. future ^$LOCK, ^$JOB), lexed
                          // but unused until such SVNs are implemented; reserved token kind.
 
         // Punctuation / operators
@@ -69,7 +69,7 @@ public final class Token {
         UNDERSCORE,     // '_'  string concat
         SQUOTE,         // '''  unary/binary NOT prefix (e.g. '=, '<, or prefix to a truth value)
         LT, GT,         // '<' '>'
-        RBRACKET2,      // ']]' "sorts after" operator, per M's SUBSCRIPT collation (Subscript.ORDER) —
+        RBRACKET2,      // ']]' "sorts after" operator, per M's SUBSCRIPT collation (Subscript.ORDER),
                          // distinct from ']' bracket-close / "follows" (ASCII collation)
         AMP,            // '&'  logical AND
         BANG,           // '!'  logical OR

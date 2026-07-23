@@ -20,7 +20,7 @@ import org.junit.jupiter.api.Test;
  *
  * <h2>Why each test issues two separate {@code runScript} calls</h2>
  * {@code RoutineBuilder.build} parses an ENTIRE routine up front, before any
- * of it executes — so a macro {@code DEFINE}d on one line of a single
+ * of it executes, so a macro {@code DEFINE}d on one line of a single
  * multi-line script is not yet registered in {@code MacroRegistry} by the
  * time a LATER line in that SAME parse pass is parsed. This is exactly the
  * design doc §9.3 architectural note in miniature ("parsing a Phase line can
@@ -121,7 +121,7 @@ public class Section9MaclibTest {
         runScript(" DROP MACRO \"MAX BETWEEN &A AND &B\"");
         // After dropping, "MAX BETWEEN 3 AND 7" is no longer a recognized
         // macro pattern, so the parser falls back to ordinary local-ref
-        // parsing and MAX(...) is treated as an undefined local read — the
+        // parsing and MAX(...) is treated as an undefined local read, the
         // exact failure mode doesn't matter as much as "the macro is gone."
         assertThrows(RuntimeException.class, () ->
             runScript(" WRITE MAX BETWEEN 3 AND 7,!")
@@ -149,7 +149,7 @@ public class Section9MaclibTest {
     public void testMacroWithZeroParams() {
         // The macro body must itself be a valid Phase expression once
         // re-tokenized standalone, so its raw text needs to be the STRING
-        // LITERAL `"HELLO"` (quotes included) — written here using M's own
+        // LITERAL `"HELLO"` (quotes included), written here using M's own
         // `""`-doubling escape convention (M has no backslash escapes) to
         // embed those quote characters inside the outer DEFINE MACRO
         // AS-argument string literal.

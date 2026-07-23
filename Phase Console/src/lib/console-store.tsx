@@ -1,6 +1,6 @@
 /**
  * Command history + saved queries, persisted in localStorage. Kept tiny and
- * dependency-free — this is UI polish, not a database.
+ * dependency-free, this is UI polish, not a database.
  */
 import * as React from "react";
 
@@ -92,7 +92,7 @@ export function useSaved() {
 }
 
 export function highlightPhase(source: string): React.ReactNode {
-  // Very small syntax highlighter — keeps the console preview lively without
+  // Very small syntax highlighter, keeps the console preview lively without
   // pulling in a full grammar. Matches strings, numbers, $/^ pseudos, and a
   // handful of Phase keywords.
   const KEYWORDS =

@@ -16,7 +16,7 @@ import org.junit.jupiter.api.io.TempDir;
  * validation" is explicitly rejected; Section 8.5 explicitly defers list/
  * array literals, and Section 11.7 explicitly calls out the "rejected
  * VectorLiteral approach"), and {@code VectorUtil} does not even exist as a
- * class, so those tests were removed rather than "fixed" — implementing them
+ * class, so those tests were removed rather than "fixed", implementing them
  * further would contradict the design doc this test suite is meant to track.
  * Secondary-index coverage lives in {@link Section11IndexTest}, which
  * exercises the current {@code INDEX ON ^g(*,...) AS name} / {@code

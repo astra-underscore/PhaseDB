@@ -14,10 +14,10 @@ import java.util.List;
 
 /**
  * A REPL-equivalent session for the web console's command endpoint, modeled
- * directly on {@code com.phase.Repl.Session}'s chunk-submission pipeline —
+ * directly on {@code com.phase.Repl.Session}'s chunk-submission pipeline,
  * parse the whole running session source fresh, run only the newly appended
  * tail, fall back to bare-expression evaluation (utop-style) on a parse or
- * not-yet-implemented error — but returning a {@link Result} instead of
+ * not-yet-implemented error, but returning a {@link Result} instead of
  * writing ANSI text to a terminal.
  *
  * <p>One instance lives for the lifetime of the {@link ApiServer} it's
@@ -25,7 +25,7 @@ import java.util.List;
  * {@code Environment} alive for its whole process: every command submitted
  * through the web console shares the same locals and tag table as every
  * other command in the same server run. This is a deliberate single shared
- * session, not one per HTTP request — {@code SET X=1} in one request and
+ * session, not one per HTTP request, {@code SET X=1} in one request and
  * {@code WRITE X} in the next behave the same way they would typed one
  * after another at the REPL prompt.
  *
@@ -82,7 +82,7 @@ public final class ConsoleSession {
             // Not committed: an invalid line must never permanently wedge the session.
             return new Result(pending, null, "<SYNTAX> " + pe.getMessage());
         } catch (MRuntimeException me) {
-            // Whatever ran before the failure already produced real output — keep it either way.
+            // Whatever ran before the failure already produced real output, keep it either way.
             String pending = drainOutput();
             String msg = me.getMessage();
             boolean isUnsupportedStatement = msg != null &&

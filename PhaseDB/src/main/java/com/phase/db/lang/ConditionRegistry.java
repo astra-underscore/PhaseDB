@@ -16,8 +16,8 @@ import java.util.concurrent.ConcurrentHashMap;
  *
  * <p>A condition name with no registered declaration at all (a built-in
  * signal like {@code <CONFLICT>}, {@code <UNDEFINED>}, {@code
- * <DIVIDE-BY-ZERO>}, {@code <LOCK-TIMEOUT>} — none of which a routine
- * declares via {@code CONDITION} itself — is deliberately treated as
+ * <DIVIDE-BY-ZERO>}, {@code <LOCK-TIMEOUT>}, none of which a routine
+ * declares via {@code CONDITION} itself, is deliberately treated as
  * "unconstrained": validation only applies to conditions a routine has
  * actually declared, so the interpreter's own built-in signal sites don't
  * each need a matching {@code CONDITION} declaration to keep working.
@@ -50,7 +50,7 @@ public final class ConditionRegistry {
      * against this condition's declaration, if one exists. Throws
      * {@link MRuntimeException} on a field the declaration doesn't list;
      * a no-op for a condition with no {@code CONDITION} declaration at all
-     * (see class doc — built-in signals aren't required to declare).
+     * (see class doc, built-in signals aren't required to declare).
      */
     public void validateFields(String name, java.util.Set<String> usedFields) {
         List<String> declared = conditions.get(name);

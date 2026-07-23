@@ -6,7 +6,7 @@ import java.util.Map;
 /**
  * A signaled condition (design doc §3): the narrowed, unwind-only cousin of a
  * Common Lisp condition. Carries a condition {@code name} (e.g.
- * {@code "CONFLICT"}, {@code "UNDEFINED"} — the bare name, without the
+ * {@code "CONFLICT"}, {@code "UNDEFINED"}, the bare name, without the
  * {@code <...>} surface-syntax brackets, which are purely a source-text
  * convention handled by {@code Parser#parseConditionName}) plus a flat
  * {@code Map<String, String>} of field values, consistent with
@@ -20,7 +20,7 @@ import java.util.Map;
  * Unlike those two purely-internal control-transfer signals, a
  * {@code Condition} can legitimately escape all the way out of
  * {@link Interpreter#run} (§3.5's "no matching HANDLE/CATCH anywhere"
- * escape path) — {@link #toRuntimeException()} is what promotes it into the
+ * escape path), {@link #toRuntimeException()} is what promotes it into the
  * ordinary unwind-and-halt shape every other uncaught error already takes at
  * that boundary.
  */
@@ -31,7 +31,7 @@ public final class Condition extends RuntimeException {
 
     public Condition(String name, Map<String, String> fields) {
         // No message/cause/suppression/stack-trace overhead (mirrors
-        // QuitSignal/HaltSignal's own super(...) call) — a Condition is a
+        // QuitSignal/HaltSignal's own super(...) call), a Condition is a
         // control-transfer signal caught at most a few frames up in the
         // ordinary case, not a diagnostic exception whose own stack trace
         // is ever inspected.
@@ -71,7 +71,7 @@ public final class Condition extends RuntimeException {
      * §3.5: promote an escaped condition (no enclosing HANDLE/CATCH matched
      * it anywhere up to the routine boundary) into the same
      * {@link MRuntimeException}-shaped halt an uncaught error produces
-     * today — "this is what makes the mechanism strictly additive rather
+     * today, "this is what makes the mechanism strictly additive rather
      * than a rewrite."
      */
     public MRuntimeException toRuntimeException() {

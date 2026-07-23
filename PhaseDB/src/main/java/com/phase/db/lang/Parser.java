@@ -589,6 +589,49 @@ public final class Parser {
             skipOneArgSep();
             Expr collection = parsePrimary();
 
+            // Optional JOIN var FROM globalRef [OUTER] — design doc §12.
+            // Zero or more join clauses can chain (each an independent bind
+            // against the CURRENT loop variable's value, since they're
+            // parsed and lowered before the loop variable's own value is
+            // even known — they all resolve fresh every iteration, exactly
+            // like the loop's own $ORDER call does).
+            List<Stmt.Statement> joinStatements = new ArrayList<>();
+            while (
+                pos + 1 < toks.size() &&
+                cur().is(Token.Type.SEP) &&
+                toks.get(pos + 1).is(Token.Type.NAME) &&
+                toks.get(pos + 1).text.equalsIgnoreCase("JOIN")
+            ) {
+                skipOneArgSep();
+                advance(); // JOIN
+                skipOneArgSep();
+                Token joinNameTok = expect(Token.Type.NAME, "join variable name after JOIN");
+                String joinName = joinNameTok.text;
+                skipOneArgSep();
+                Token fromTok = expect(Token.Type.NAME, "FROM after JOIN var");
+                if (
+                    !fromTok.text.equalsIgnoreCase("FROM")
+                ) throw err("Expected FROM after JOIN " + joinName);
+                skipOneArgSep();
+                Expr joinTarget = parsePrimary();
+                if (!(joinTarget instanceof Expr.GlobalRef joinRef)) {
+                    throw err("JOIN " + joinName + " FROM requires a global reference, e.g. ^CUSTOMERS(key)");
+                }
+                boolean outer = false;
+                if (
+                    pos + 1 < toks.size() &&
+                    cur().is(Token.Type.SEP) &&
+                    toks.get(pos + 1).is(Token.Type.NAME) &&
+                    toks.get(pos + 1).text.equalsIgnoreCase("OUTER")
+                ) {
+                    skipOneArgSep();
+                    advance(); // OUTER
+                    outer = true;
+                }
+                joinStatements.add(new Stmt.JoinBind(joinName, joinRef, outer));
+                if (!outer) joinStatements.add(new Stmt.JoinGuard(joinName));
+            }
+
             // Lower FOR EACH to:
             // SET var = ""
             // FOR
@@ -636,6 +679,7 @@ public final class Parser {
                 new Expr.StringLit("")
             );
             expanded.add(new Stmt.Quit(null, quitCond));
+            expanded.addAll(joinStatements);
             return expanded;
         }
 
@@ -882,7 +926,11 @@ public final class Parser {
                 : new Stmt.Seq(bodyStatements);
         return List.of(
             new Stmt.WhenClauseLine(
-                new Stmt.WhenClause(isOther, tests, guard, body)
+                // lineIndex is -1 here — the parser has no notion of its
+                // position in the whole routine (see WhenClause's own doc);
+                // RoutineBuilder.resolveEvaluateBlocks fills in the real
+                // index once it knows it.
+                new Stmt.WhenClause(isOther, tests, guard, body, -1)
             )
         );
     }
@@ -1220,11 +1268,13 @@ public final class Parser {
         Expr dst = parseExpr();
         Expr weight = null;
         if (
-            !atArgListEnd() &&
-            cur().is(Token.Type.NAME) &&
-            cur().text.equalsIgnoreCase("WEIGHT")
+            pos + 1 < toks.size() &&
+            cur().is(Token.Type.SEP) &&
+            toks.get(pos + 1).is(Token.Type.NAME) &&
+            toks.get(pos + 1).text.equalsIgnoreCase("WEIGHT")
         ) {
-            advance();
+            skipOneArgSep();
+            advance(); // WEIGHT
             skipOneArgSep();
             weight = parseExpr();
         }
@@ -2047,6 +2097,17 @@ public final class Parser {
         if (!toKw.text.equalsIgnoreCase("TO")) throw err("expected TO");
         skipOneArgSep();
         Expr dst = parseExpr();
+        boolean undirected = false;
+        if (
+            pos + 1 < toks.size() &&
+            cur().is(Token.Type.SEP) &&
+            toks.get(pos + 1).is(Token.Type.NAME) &&
+            toks.get(pos + 1).text.equalsIgnoreCase("UNDIRECTED")
+        ) {
+            skipOneArgSep();
+            advance(); // UNDIRECTED
+            undirected = true;
+        }
         Expr limit = null;
         if (
             pos + 1 < toks.size() &&
@@ -2063,6 +2124,7 @@ public final class Parser {
             (Expr.GlobalRef) graphRef,
             dst,
             shortest,
+            undirected,
             limit
         );
     }

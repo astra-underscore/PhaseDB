@@ -13,7 +13,7 @@ import java.util.concurrent.ConcurrentHashMap;
  * {@code Interpreter.execDefineMacro}/{@code execDropMacro} whenever a
  * {@code DEFINE MACRO}/{@code DROP MACRO} statement runs (and, once at
  * startup, from whatever is already durably stored in {@code ^MACLIB}), and
- * consulted directly by {@link Parser} — design doc §9.3's stated
+ * consulted directly by {@link Parser}, design doc §9.3's stated
  * architectural departure: "parsing a Phase line can now depend on live
  * database state," made tolerable here specifically because the registry is
  * a cheap in-memory mirror kept in lockstep with {@code ^MACLIB} rather than
@@ -45,7 +45,7 @@ public final class MacroRegistry {
 
     public MacroRegistry() {}
 
-    /** Splits a pattern's raw text into literal/param {@link Token}s — one per whitespace-separated word. */
+    /** Splits a pattern's raw text into literal/param {@link Token}s, one per whitespace-separated word. */
     public static List<Token> tokenizePattern(String patternText) {
         List<Token> tokens = new ArrayList<>();
         for (String word : patternText.trim().split("\\s+")) {

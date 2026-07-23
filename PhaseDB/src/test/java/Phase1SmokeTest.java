@@ -66,7 +66,7 @@ public class Phase1SmokeTest {
                   " FOR EACH K IN ^LIST DO\n" +
                   ". WRITE K,!");
         // Exactly one WRITE per real subscript (1, 2), then the loop ends
-        // cleanly once $ORDER is exhausted — no extra trailing iteration with
+        // cleanly once $ORDER is exhausted, no extra trailing iteration with
         // K="" (a bug: closeFinishedBareBlocksThenAdvance/execQuit's loop-
         // break path used to fall straight through the dotted body's own
         // line instead of returning control to the governing FOR, silently

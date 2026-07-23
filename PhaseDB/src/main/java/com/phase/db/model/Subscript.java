@@ -16,13 +16,13 @@ import java.util.Comparator;
  *   "1.0", "01", "+1", "1.50", "1E2", " 1"   → NOT canonical (plain strings)
  * </pre>
  * The distinction matters because M treats {@code ^A(1)} and {@code ^A("1.0")}
- * as different subscripts that happen to look numerically equal — only the
+ * as different subscripts that happen to look numerically equal, only the
  * canonical form gets numeric collation.
  *
  * <p>{@link #of(String)} is the only public entry point and performs this
  * canonical check, returning a {@link NumericSub} or {@link StringSub}
  * accordingly. There is deliberately no public constructor for either record
- * that bypasses this check — going through {@code of} keeps "is this
+ * that bypasses this check, going through {@code of} keeps "is this
  * canonical" decided in exactly one place.
  */
 public sealed interface Subscript permits NumericSub, StringSub {
@@ -48,7 +48,7 @@ public sealed interface Subscript permits NumericSub, StringSub {
     }
 
     /**
-     * True iff {@code s} is the unique canonical representation of some number —
+     * True iff {@code s} is the unique canonical representation of some number,
      * i.e. parsing it and re-rendering it through M's number-to-string rules
      * would reproduce {@code s} exactly.
      *

@@ -9,12 +9,12 @@ import java.util.*;
  * {@link Interpreter#resolveRef} depends on for {@code DO}/{@code GOTO}.
  *
  * <p>This is the seam described in {@link Tokenizer} class doc ("Multi-line
- * routine source is split into lines by the caller — the future
- * {@code Routine} loader — before reaching this class") and in
+ * routine source is split into lines by the caller, the future
+ * {@code Routine} loader, before reaching this class") and in
  * {@link Parser#parseLine} ("the routine loader owns splitting '....' from
  * the tag/command text"). Per design doc §1.2, routines are ultimately
  * stored as {@code PhaseDB} items keyed by routine name; this class only
- * handles the text→AST half; a thin caller (not yet written — flagged for
+ * handles the text→AST half; a thin caller (not yet written, flagged for
  * whoever wires up {@code DO TAG^ROUTINE} storage lookup) would fetch the
  * source text from {@code PhaseDB} and hand it to {@link #build}.
  */
@@ -37,7 +37,7 @@ public final class RoutineBuilder {
             int dotDepth = 0;
             int contentStart = 0;
             // Leading dots (and the single space that conventionally follows
-            // them) mark bare-DO block nesting depth — see Stmt.Line.doBlockDepth.
+            // them) mark bare-DO block nesting depth, see Stmt.Line.doBlockDepth.
             while (
                 contentStart < raw.length() && raw.charAt(contentStart) == '.'
             ) {
@@ -109,7 +109,7 @@ public final class RoutineBuilder {
     /**
      * Second pass, after the flat {@code lines} list is fully built: finds
      * every bare {@code DO} statement (a {@code Stmt.Do} with a null
-     * target — see {@code parseDo}) whose block is closed by an explicit
+     * target, see {@code parseDo}) whose block is closed by an explicit
      * {@code END DO} rather than falling off by dot-depth, and rewrites
      * that opening line's statement list in place, replacing just the
      * {@code Stmt.Do} entry with a {@code Stmt.HandledBlock}, resolving
@@ -121,7 +121,7 @@ public final class RoutineBuilder {
      * its line: the classic {@code FOR I=1:1:N DO} (and a desugared {@code
      * FOR EACH ... DO}) always appends a trailing bare DO onto an
      * already multi-statement line, and that DO is just as entitled to
-     * carry HANDLE/CATCH clauses as one that stands alone on its own line —
+     * carry HANDLE/CATCH clauses as one that stands alone on its own line,
      * see {@link #indexOfBareDo}, used here (and by {@link
      * #findMatchingEndDo} below) to locate that DO wherever it falls in the
      * line's statement list. Every other statement already on the line
@@ -131,7 +131,7 @@ public final class RoutineBuilder {
      *
      * <p>Per {@link Stmt.HandledBlock}'s class doc, this is exactly the same
      * kind of resolution {@link #build} already performs for tags (a
-     * lexical marker collected into a lookup keyed by line index) — nesting
+     * lexical marker collected into a lookup keyed by line index), nesting
      * is tracked with a simple counter rather than a real block-tree, since
      * the only thing this pass needs to know is "does this END DO close
      * THIS DO or some inner one," which a depth counter answers exactly:
@@ -140,7 +140,7 @@ public final class RoutineBuilder {
      * relative to the DO being resolved belongs to that DO, not to some
      * more-deeply-nested one. Bare {@code DO} blocks that are NOT
      * subsequently closed by an {@code END DO} (today's ordinary dot-depth
-     * blocks) are left completely untouched — this pass only ever rewrites
+     * blocks) are left completely untouched, this pass only ever rewrites
      * a {@code DO} line when it finds a matching {@code END DO} for it, so
      * existing routines with no {@code HANDLE}/{@code CATCH}/{@code END DO}
      * usage at all are byte-for-byte unaffected.
@@ -217,7 +217,7 @@ public final class RoutineBuilder {
 
     /**
      * Locates the bare {@code DO} (a {@code Stmt.Do} with a null target) in
-     * {@code stmts}, if any, and returns its index — or {@code -1} if none
+     * {@code stmts}, if any, and returns its index, or {@code -1} if none
      * is present. A bare DO always consumes the rest of its line as its
      * block body (per M's line-oriented DO semantics), so it can only ever
      * be the LAST statement in a well-formed line; this scans the whole
@@ -241,13 +241,13 @@ public final class RoutineBuilder {
      * Scan forward from a bare-DO line, tracking nested bare-DO/END-DO
      * depth, and return the line index of the {@code END DO} that closes
      * IT specifically (depth returns to 0), or {@code null} if none is
-     * found before the routine ends — meaning this DO is an ordinary
+     * found before the routine ends, meaning this DO is an ordinary
      * dot-depth-delimited block, not an explicitly-closed one.
      *
      * <p>Package-visible (not {@code private}) so {@link Interpreter#execDo}
      * can reuse this EXACT same forward scan at runtime to decide whether a
      * given bare DO is dot-depth-delimited (no matching {@code END DO}
-     * anywhere ahead) or explicitly closed (one exists) — the same
+     * anywhere ahead) or explicitly closed (one exists), the same
      * distinction this method already exists to make here, just consulted a
      * second time for a different purpose. Uses {@link #indexOfBareDo} (not
      * a sole-statement check) to spot nested bare DOs, exactly like {@link
@@ -255,8 +255,8 @@ public final class RoutineBuilder {
      * other statements (e.g. the classic {@code FOR I=1:1:N DO} or a
      * desugared {@code FOR EACH ... DO}, both of which append a trailing
      * bare DO onto an already multi-statement line) can still have a real,
-     * explicit {@code END DO} ahead of it — and can itself be nested inside
-     * an outer explicitly-closed block — so both methods need to see it
+     * explicit {@code END DO} ahead of it, and can itself be nested inside
+     * an outer explicitly-closed block, so both methods need to see it
      * regardless of what else shares its line.
      */
     static Integer findMatchingEndDo(
@@ -275,6 +275,39 @@ public final class RoutineBuilder {
         return null;
     }
 
+    /**
+     * Static mirror of {@code Interpreter.lineAfterTrailingDoBlock}'s dot-
+     * depth walk, for {@link #resolveEvaluateBlocks} to reuse: given a line
+     * that opens a bare DO (dot-depth-delimited, no explicit END DO), find
+     * the first following line whose dot depth is NOT greater than that
+     * line's own — i.e. one past the end of its dotted body. Deliberately
+     * kept in lockstep with the Interpreter's own version rather than
+     * reimplemented ad hoc: a WHEN clause's bare-DO body needs the EXACT
+     * same "how far does this block extend" answer at resolve time that
+     * execDo/closeFinishedBareBlocksThenAdvance will independently compute
+     * at execution time, or the two could disagree about where a clause's
+     * body ends.
+     */
+    static int lineAfterTrailingDoBlock(List<Stmt.Line> lines, int line) {
+        List<Stmt.Statement> stmts = lines.get(line).statements();
+        boolean opensBareDo = stmts.stream().anyMatch(
+            st -> st instanceof Stmt.Do d && d.target() == null
+        );
+        if (opensBareDo) {
+            Integer endDoLine = findMatchingEndDo(lines, line);
+            if (endDoLine != null) return endDoLine + 1;
+        }
+        int ownDepth = lines.get(line).doBlockDepth();
+        int next = line + 1;
+        while (
+            next < lines.size() &&
+            lines.get(next).doBlockDepth() > ownDepth
+        ) {
+            next++;
+        }
+        return next;
+    }
+
     // -----------------------------------------------------------------------
     // TRANSACTION / HANDLE / CATCH / END TRANSACTION resolution (design doc §5.2)
     // -----------------------------------------------------------------------
@@ -282,7 +315,7 @@ public final class RoutineBuilder {
     /**
      * Mirrors {@link #resolveHandledBlocks} exactly, but for {@code
      * TRANSACTION}/{@code END TRANSACTION} pairs instead of bare {@code
-     * DO}/{@code END DO} pairs — see {@link Stmt.HandledTransaction}'s class
+     * DO}/{@code END DO} pairs, see {@link Stmt.HandledTransaction}'s class
      * doc. A plain {@code TRANSACTION ... END TRANSACTION} with no
      * HANDLE/CATCH clauses inside it is left completely untouched, exactly
      * like {@link #resolveHandledBlocks}'s treatment of a plain bare DO.
@@ -387,12 +420,34 @@ public final class RoutineBuilder {
     /**
      * Folds a flat {@code EvaluateHeader} / {@code WhenClauseLine}* /
      * {@code EndEvaluate} run into one {@link Stmt.Evaluate} node replacing
-     * the header line — mirrors {@link #resolveHandledBlocks}'s shape, but
+     * the header line, mirrors {@link #resolveHandledBlocks}'s shape, but
      * simpler: since a WHEN clause's body is always exactly the rest of its
      * own line (§6.4's "one Stmt.Evaluate node, holding ... a list of
      * WhenClause records"), there's no need for a line-index-reference
-     * scheme here — every already-parsed {@code WhenClauseLine} between the
+     * scheme here, every already-parsed {@code WhenClauseLine} between the
      * header and {@code EndEvaluate} is simply collected directly.
+     *
+     * <p><b>Bare-DO clause bodies are the one real exception to "a WHEN
+     * body is always exactly the rest of its own line":</b> {@code WHEN
+     * test DO} folds a {@link Stmt.Do} (bare, {@code target() == null})
+     * into that clause's {@code body} — but {@code Stmt.Do} has NO body
+     * field of its own (see its own record shape); a bare DO's body has
+     * always been "whatever dot-indented lines physically follow,"
+     * resolved only at EXECUTION time by {@code execDo}/
+     * {@code closeFinishedBareBlocksThenAdvance} walking forward through
+     * {@code routine.lines()}. An earlier version of this method erased
+     * EVERY line from the header through {@code EndEvaluate} uninspected,
+     * including a bare-DO clause's own trailing dotted body — leaving the
+     * folded {@code Stmt.Do} with nothing left to execute into, so its
+     * WHEN body silently did nothing regardless of whether the clause
+     * matched. The fix: track which line ranges belong to a bare-DO
+     * clause's own live body as the scan runs, and exclude exactly those
+     * from the final erasure pass, using the SAME dot-depth/matching-
+     * END-DO logic ({@link #lineAfterTrailingDoBlock}) that {@code
+     * execDo} will independently use at execution time — the two must
+     * agree on where such a block ends, or they'll disagree about which
+     * lines are "still part of the body" the same way this bug already
+     * demonstrated they could.
      */
     private static void resolveEvaluateBlocks(List<Stmt.Line> lines) {
         for (int i = 0; i < lines.size(); i++) {
@@ -404,13 +459,34 @@ public final class RoutineBuilder {
             ) continue;
 
             List<Stmt.WhenClause> clauses = new ArrayList<>();
+            // Line indices that must NOT be erased below because they are
+            // a bare-DO WHEN clause's own still-live body (see doc above).
+            Set<Integer> preserved = new HashSet<>();
             int endLine = -1;
             for (int j = i + 1; j < lines.size(); j++) {
                 List<Stmt.Statement> stmts = lines.get(j).statements();
                 if (stmts.size() != 1) continue;
                 Stmt.Statement s = stmts.get(0);
                 if (s instanceof Stmt.WhenClauseLine w) {
-                    clauses.add(w.clause());
+                    // Fill in the clause's real physical line index (-1 as
+                    // parsed — see WhenClause's own doc) now that this pass
+                    // knows it; this is what lets execEvaluate correctly
+                    // reposition pcLine before dispatching a bare-DO body.
+                    Stmt.WhenClause resolvedClause = new Stmt.WhenClause(
+                        w.clause().isOther(),
+                        w.clause().tests(),
+                        w.clause().guard(),
+                        w.clause().body(),
+                        j
+                    );
+                    clauses.add(resolvedClause);
+                    boolean bodyIsBareDo =
+                        resolvedClause.body() instanceof Stmt.Do d &&
+                        d.target() == null;
+                    if (bodyIsBareDo) {
+                        int bodyEnd = lineAfterTrailingDoBlock(lines, j);
+                        for (int k = j + 1; k < bodyEnd; k++) preserved.add(k);
+                    }
                 } else if (s instanceof Stmt.EndEvaluate) {
                     endLine = j;
                     break;
@@ -442,18 +518,20 @@ public final class RoutineBuilder {
 
             // Every WhenClauseLine/EndEvaluate marker from i+1 through
             // endLine has now been folded into the single Evaluate node
-            // above. Unlike resolveHandledBlocks's HandleHeader/CatchHeader/
-            // EndDo markers (which Interpreter deliberately jumps around via
+            // above, EXCEPT any line in `preserved` — a bare-DO clause's
+            // own dotted body, which must stay live for execDo's normal
+            // line-walking to find (see this method's class doc). Unlike
+            // resolveHandledBlocks's HandleHeader/CatchHeader/EndDo markers
+            // (which Interpreter deliberately jumps around via
             // HandledBlock.bodyEndLine and only ever reaches through an
             // explicit SIGNAL dispatch), nothing computes a jump target past
-            // these lines — Stmt.Evaluate folds its whole clause list into
-            // one node precisely because a WHEN body is always a single
-            // statement, not a multi-line span needing a line-index-
-            // reference scheme (§6.4). So ordinary sequential execution
-            // WOULD walk straight into a leftover WhenClauseLine/EndEvaluate
+            // these lines, Stmt.Evaluate folds its whole clause list into
+            // one node — so ordinary sequential execution WOULD walk
+            // straight into a leftover WhenClauseLine/EndEvaluate
             // immediately after the resolved Evaluate line unless they're
             // neutralized here, in place, rather than left as dead markers.
             for (int j = i + 1; j <= endLine; j++) {
+                if (preserved.contains(j)) continue;
                 Stmt.Line markerLine = lines.get(j);
                 lines.set(
                     j,

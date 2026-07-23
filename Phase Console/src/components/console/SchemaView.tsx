@@ -296,10 +296,10 @@ function BarPair({
     <div>
       <div className="mb-1 flex justify-between text-xs">
         <span className="text-syntax-number">
-          {left.label} — {left.value}
+          {left.label}, {left.value}
         </span>
         <span className="text-syntax-string">
-          {right.label} — {right.value}
+          {right.label}, {right.value}
         </span>
       </div>
       <div className="flex h-2 overflow-hidden rounded-full">

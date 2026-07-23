@@ -39,7 +39,7 @@ import java.util.TreeMap;
 import java.util.TreeSet;
 
 /**
- * Phase direct-mode REPL — a terminal front-end to PhaseDB/Interpreter,
+ * Phase direct-mode REPL, a terminal front-end to PhaseDB/Interpreter,
  * aiming for the same kind of "batteries included" interactive experience
  * OCaml's {@code utop} gives its language: real line editing, persistent
  * history, tab completion, automatic multi-line detection for the
@@ -49,7 +49,7 @@ import java.util.TreeSet;
  * <h2>Model: "direct mode," same as real M</h2>
  * Each submitted chunk of input runs immediately against ONE persistent
  * {@link Interpreter} (and therefore one persistent {@link
- * com.phase.db.lang.Environment}) for the life of the session — locals you
+ * com.phase.db.lang.Environment}) for the life of the session, locals you
  * {@code SET} on one line are still there on the next. Globals go straight
  * through to {@code PhaseDB} on disk, transactionally, as each chunk runs.
  *
@@ -59,7 +59,7 @@ import java.util.TreeSet;
  * rebuilt into a fresh {@link Stmt.Routine} via {@link RoutineBuilder#build}
  * on every new chunk (cheap enough for interactive use), and only the
  * newly-appended tail is actually executed, via {@link
- * Interpreter#runFromLine} — so earlier chunks' side effects don't re-fire,
+ * Interpreter#runFromLine}, so earlier chunks' side effects don't re-fire,
  * but their tags stay resolvable (for {@code DO}/{@code GOTO}) for the rest
  * of the session. A chunk that fails to PARSE is never committed into the
  * session source (a typo must not permanently wedge every later line); a
@@ -71,13 +71,13 @@ import java.util.TreeSet;
  * tag if it starts at column 0 of its line) and per real M's own routine-
  * source convention: a line starting immediately at column 0 defines a tag
  * (e.g. {@code SHOWX  NEW X}). Nothing about the richer REPL below changes
- * this — it is real Phase/M language semantics, not a REPL-only quirk.
+ * this, it is real Phase/M language semantics, not a REPL-only quirk.
  *
  * <h2>New: bare-expression evaluation</h2>
  * Unlike the original REPL (which only ever ran real Phase statements, so
  * seeing a value required an explicit {@code WRITE}), a line that is NOT a
- * recognized statement — and that also parses, standing entirely on its
- * own, as one ordinary Phase expression — is now evaluated and its value is
+ * recognized statement, and that also parses, standing entirely on its
+ * own, as one ordinary Phase expression, is now evaluated and its value is
  * printed automatically, utop-style (prefixed {@code - : }). This is purely
  * additive and never shadows a real command: the normal statement pipeline
  * is always tried FIRST, so any line that IS a recognized command (
@@ -99,7 +99,7 @@ import java.util.TreeSet;
  *       BlockTracker}).</li>
  *   <li>A bare {@code DO} (or {@code FOR EACH ... DO}) immediately followed
  *       by a dot-prefixed line switches to the classic dotted-block style
- *       instead — no {@code END DO} expected, continuation simply ends the
+ *       instead, no {@code END DO} expected, continuation simply ends the
  *       moment a non-dot line is entered (which, in the interactive REPL,
  *       is naturally an extra blank line once the dotted body is done).
  *       </li>
@@ -316,12 +316,12 @@ public final class Repl {
                 printError("<SYNTAX> " + pe.getMessage());
                 // not committed: an invalid line must never permanently wedge the session
             } catch (MRuntimeException me) {
-                flushOutput(); // whatever ran before the failure already produced real output — show it first
+                flushOutput(); // whatever ran before the failure already produced real output, show it first
                 String msg = me.getMessage();
                 boolean isUnsupportedStatement = msg != null &&
                     msg.startsWith("<NOTIMPL> command not yet supported:");
                 if (chunkLineCount == 1 && isUnsupportedStatement && tryExpressionFallback(chunk)) {
-                    return; // treated purely as an expression — nothing to commit
+                    return; // treated purely as an expression, nothing to commit
                 }
                 printError(msg);
                 sessionSource.append(chunk); // a real (if failing) statement still commits, per real M semantics
@@ -338,7 +338,7 @@ public final class Repl {
          * complete Phase expression, evaluate and print it instead of the
          * statement-pipeline error that led here. Only ever invoked after
          * the ordinary statement pipeline has already rejected the line, so
-         * this can never shadow a real command — see class doc.
+         * this can never shadow a real command, see class doc.
          */
         private boolean tryExpressionFallback(String chunk) {
             String text = chunk.strip();
@@ -348,7 +348,7 @@ public final class Repl {
                 List<Token> toks = Tokenizer.tokenize(text);
                 expr = Parser.parseExpression(toks);
             } catch (RuntimeException ex) {
-                return false; // not a standalone expression either — let the caller show the original error
+                return false; // not a standalone expression either, let the caller show the original error
             }
             try {
                 String value = interp.eval(expr);
@@ -449,7 +449,7 @@ public final class Repl {
         }
 
         private void printHelp() {
-            print("Phase REPL — a direct-mode session against one persistent Interpreter/Environment.");
+            print("Phase REPL, a direct-mode session against one persistent Interpreter/Environment.");
             print("");
             print("Language conventions this REPL honors (see phase-handbook.md Part XII):");
             print("  * A line starting at COLUMN 0 defines a tag/label, exactly like real M routine source.");
@@ -459,7 +459,7 @@ public final class Repl {
             print("        - : 14");
             print("  * A bare DO / TRANSACTION / EVALUATE auto-continues until its matching END DO /");
             print("    END TRANSACTION / END EVALUATE; a bare DO followed by a '.'-prefixed line switches");
-            print("    to dotted-block style instead (no END needed — an extra blank line ends the block).");
+            print("    to dotted-block style instead (no END needed, an extra blank line ends the block).");
             print("  * A trailing '\\' always forces one more line of input manually, for anything else.");
             print("  * Ctrl-C aborts the current (possibly multi-line) input. Ctrl-D exits.");
             print("");
@@ -558,7 +558,7 @@ public final class Repl {
          * Deliberately keyed off {@link ParsedLine#word()}/{@link
          * ParsedLine#wordCursor()} (the whitespace-delimited token under the
          * cursor, per the reader's parser) rather than any custom boundary
-         * scan of our own — whatever text JLine considers "the current word"
+         * scan of our own, whatever text JLine considers "the current word"
          * is exactly what it will REPLACE when a candidate is accepted, so a
          * candidate must be the full replacement text for that word,
          * including any {@code $}/{@code ^} sigil already typed, or
@@ -644,7 +644,7 @@ public final class Repl {
     /**
      * Tracks, one freshly-typed physical line at a time, whether the REPL
      * should keep prompting for more input because a Phase block construct
-     * was opened but not yet closed. This is a REPL-side heuristic only —
+     * was opened but not yet closed. This is a REPL-side heuristic only,
      * it decides when to ask for more input, never how to interpret it;
      * {@link RoutineBuilder} remains the sole authority on what the
      * assembled chunk actually means once submitted.
@@ -740,7 +740,7 @@ public final class Repl {
      * unbalanced {@code (}/{@code [}? Either means "don't submit this yet,
      * ask for more input." This does not attempt to fully replicate {@code
      * Tokenizer}'s interpolation-brace handling (nested quotes inside a
-     * {@code {expr}} interpolation are not specially tracked) — it only
+     * {@code {expr}} interpolation are not specially tracked), it only
      * needs to be right for the overwhelming common case of a value split
      * across lines for readability; the real parser is always the final
      * word once a chunk is actually submitted.
@@ -754,7 +754,7 @@ public final class Repl {
             if (inString) {
                 if (c == '"') {
                     if (i + 1 < n && buf.charAt(i + 1) == '"') {
-                        i++; // escaped "" — stays inside the string
+                        i++; // escaped "", stays inside the string
                     } else {
                         inString = false;
                     }

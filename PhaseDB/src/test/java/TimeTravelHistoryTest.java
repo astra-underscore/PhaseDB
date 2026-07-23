@@ -22,12 +22,12 @@ import org.junit.jupiter.api.io.TempDir;
  * {@code ^ORDERS(4)} bare). Because {@code getHistory}/{@code getAsOf}/
  * {@code getMetaAsOf} all look a change up purely by membership in that
  * frozen list, the kill became permanently invisible to that exact path's
- * own history and point-based time-travel — even though {@code $DATA} at
+ * own history and point-based time-travel, even though {@code $DATA} at
  * that path demonstrably changed from 10 (children only) to 0 (gone).
  *
  * <p>{@link #dataAsOfAlreadyReflectedTheKill} pins down that the *replay*
- * primitive ({@code dataAsOf}) never had this bug — only the point-based
- * lookups did — which is what made this a subtle, hard-to-notice bug rather
+ * primitive ({@code dataAsOf}) never had this bug, only the point-based
+ * lookups did, which is what made this a subtle, hard-to-notice bug rather
  * than an outright crash.
  */
 public class TimeTravelHistoryTest {
@@ -64,7 +64,7 @@ public class TimeTravelHistoryTest {
 
         setAndGetTx("B", child1, "x");
         setAndGetTx("B", child2, "y");
-        // ^B(1) itself was never SET bare — only its children were — so it
+        // ^B(1) itself was never SET bare, only its children were, so it
         // has $DATA=10 (children only), never $DATA=1/11.
         assertEquals(10, db.data("B", branch));
 
@@ -99,7 +99,7 @@ public class TimeTravelHistoryTest {
     @Test
     void dataAsOfAlreadyReflectedTheKill() throws IOException {
         // This primitive is structural (full-replay derived), not
-        // point-based — it never had the bug. Kept as a sanity check that
+        // point-based, it never had the bug. Kept as a sanity check that
         // the two code paths now agree.
         SubscriptPath child = SubscriptPath.ofStrings("1", "NAME");
         SubscriptPath branch = SubscriptPath.ofStrings("1");
@@ -139,7 +139,7 @@ public class TimeTravelHistoryTest {
 
     @Test
     void killOfAlreadyAbsentSubtreeStaysANoOp() throws IOException {
-        // No live entries anywhere under this prefix — must remain a true
+        // No live entries anywhere under this prefix, must remain a true
         // no-op: no WAL commit, no phantom history entry.
         SubscriptPath absent = SubscriptPath.ofStrings("999");
         int killedCount = db.killSubtree("D", absent);

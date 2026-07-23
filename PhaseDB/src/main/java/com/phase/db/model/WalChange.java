@@ -13,21 +13,21 @@ import java.util.List;
  * <pre>
  *   WRITE        : pathKey identifies the exact node written.
  *                  dataOffset/dataLength point at the type 0x01 DATA entry
- *                  holding the value's raw UTF-8 bytes (see design doc §3.5 —
+ *                  holding the value's raw UTF-8 bytes (see design doc §3.5,
  *                  values are stored as plain strings, no codec needed).
  *   POINT_KILL   : pathKey identifies the exact node tombstoned (KILL of a
  *                  single node with no descendants, or the SET ^X="" case is
- *                  NOT this — an empty string is a real value, distinct from
+ *                  NOT this, an empty string is a real value, distinct from
  *                  undefined; POINT_KILL is only emitted for an actual KILL).
  *   SUBTREE_KILL : pathKey identifies the prefix. affectedPaths holds the
  *                  exact, frozen list of every path actually tombstoned by
- *                  this kill — computed under the database lock at commit
+ *                  this kill, computed under the database lock at commit
  *                  time (see PhaseDB.Transaction.killSubtree), not
  *                  re-derived at replay time by re-running the range query.
  *                  This list is what makes replay byte-for-byte faithful to
  *                  the live execution even though storage is "compact" in
  *                  the sense that no individual DATA/tombstone entry exists
- *                  per affected path — the cost of a subtree kill is paid
+ *                  per affected path, the cost of a subtree kill is paid
  *                  once, in this one list, not duplicated across N entries.
  * </pre>
  *
@@ -38,11 +38,11 @@ import java.util.List;
  * database lock for commit (see design doc §3.7's documented advisory-lock
  * race). Computing that list once, under the lock, and freezing it into the
  * WAL entry is what makes replay reproduce history exactly rather than
- * approximately — replay must not re-run the subtree query against its own
+ * approximately, replay must not re-run the subtree query against its own
  * in-progress index, since that index's state at the point of replaying
  * this entry is guaranteed (by strictly-ordered, single-threaded replay) to
  * equal the live index's state at commit time anyway, so storing the frozen
- * list costs nothing replay couldn't already derive — but deriving it again
+ * list costs nothing replay couldn't already derive, but deriving it again
  * would be silently relying on that equivalence rather than recording the
  * actual fact. The list is the source of truth; replay applies it directly.
  */

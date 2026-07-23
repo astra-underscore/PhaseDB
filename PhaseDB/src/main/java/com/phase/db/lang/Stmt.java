@@ -84,6 +84,59 @@ public final class Stmt {
         Expr postcondition
     ) implements Statement {}
 
+    /**
+     * {@code JOIN name FROM globalRef [OUTER]} — binds {@code name} as a
+     * transparent alias into {@code globalRef}'s storage for the remainder
+     * of the current frame (design doc §12: cross-global joins). This is
+     * NOT sugar over an existing construct the way bare {@code FOR EACH} is
+     * (see {@code Parser#parseFor}'s doc) — it requires new interpreter
+     * state ({@link Environment#bindGlobalRef}), so it has its own
+     * {@link Statement} node and its own {@code Interpreter.execJoinBind}.
+     *
+     * <p>Only ever produced as part of {@code FOR EACH...JOIN...IN}'s
+     * lowering (see {@code Parser#parseFor}'s {@code EACH} branch): one
+     * {@code JoinBind} is re-executed at the top of every loop iteration,
+     * re-resolving {@code globalRef} against that iteration's current
+     * loop-variable value, so each row gets a fresh binding rather than
+     * one binding computed once before the loop starts.
+     *
+     * <p>{@code outer} selects join semantics: {@code false} (inner, the
+     * default — bare {@code JOIN}) skips the current iteration entirely
+     * (via a paired {@link JoinGuard}) when {@code globalRef} has no data
+     * at all ({@code $DATA} = 0); {@code true} ({@code JOIN ... OUTER})
+     * binds {@code name} regardless, so a read through it on a missing row
+     * behaves exactly like reading any other undefined global reference
+     * (design doc §3: {@code <UNDEFINED VARIABLE>} on a bare read, {@code
+     * $DATA}/{@code $GET} the normal way to check first) — OUTER doesn't
+     * invent a sentinel value, it just doesn't pre-filter the loop.
+     */
+    public record JoinBind(
+        String name,
+        Expr.GlobalRef globalRef,
+        boolean outer
+    ) implements Statement {
+        public Expr postcondition() {
+            return null;
+        }
+    }
+
+    /**
+     * Inner-join row filter paired with a non-OUTER {@link JoinBind}:
+     * {@code QUIT} the current loop iteration if {@code name} (already
+     * bound by the preceding {@code JoinBind} in the same lowered sequence)
+     * has no data in its target global at all. Kept as its own statement
+     * rather than folded into {@code JoinBind} itself so the desugaring in
+     * {@code Parser#parseFor} stays a flat list of ordinary statements —
+     * consistent with how bare {@code FOR EACH}'s own {@code QUIT:var=""}
+     * guard is already just another statement in its expansion, not a
+     * special case of the {@code SET}/{@code IntrinsicCall} before it.
+     */
+    public record JoinGuard(String name) implements Statement {
+        public Expr postcondition() {
+            return null;
+        }
+    }
+
     // ---- WRITE -----------------------------------------------------------
 
     /** One WRITE argument: an expression to print, or a control item (!, #, ?N). */
@@ -355,12 +408,31 @@ public final class Stmt {
      * generalized here to every mode, not just path-shape clauses), ANDed
      * onto the test match. {@code body} is the single statement occupying
      * the rest of the WHEN line.
+     *
+     * <p>{@code lineIndex} is the clause's own physical position in {@code
+     * routine.lines()} — {@code -1} as parsed (the {@link Parser} works one
+     * line at a time and has no notion of its position in the whole
+     * routine; see {@code Tokenizer}'s own class doc), filled in with the
+     * real index by {@code RoutineBuilder.resolveEvaluateBlocks} once that
+     * pass knows it. This exists specifically so {@code
+     * Interpreter.execEvaluate} can reposition {@code pcLine} to the
+     * clause's REAL source line before dispatching a bare-{@code DO} body:
+     * {@code Stmt.Do} (bare, {@code target() == null}) has no body field
+     * of its own and depends entirely on the interpreter's LIVE {@code
+     * pcLine} matching where it's actually written, so it can correctly
+     * push a Frame and advance into the dot-indented lines physically
+     * following it (see {@code execDo}'s doc) — dispatching a bare-DO
+     * clause body while {@code pcLine} was still sitting on the
+     * EVALUATE header's own line (a real bug an earlier version of this
+     * mechanism had) sent {@code execDo} looking for a body at completely
+     * the wrong place.
      */
     public record WhenClause(
         boolean isOther,
         List<WhenTest> tests,
         Expr guard,
-        Statement body
+        Statement body,
+        int lineIndex
     ) {}
 
     /**

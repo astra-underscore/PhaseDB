@@ -8,26 +8,26 @@ import java.math.RoundingMode;
  * M's runtime value semantics, centralized in one place.
  *
  * <h2>Why there's no boxed value type</h2>
- * Every M value — whether it came from a string literal, a numeric literal,
- * a global read, or an arithmetic result — is fundamentally a string at
+ * Every M value, whether it came from a string literal, a numeric literal,
+ * a global read, or an arithmetic result, is fundamentally a string at
  * rest (design doc §3.5: "M values are fundamentally strings ... M
  * performing its own implicit numeric coercion on read, not the storage
  * layer"). The interpreter follows that exactly: {@link Interpreter}'s
  * {@code eval} returns {@code String} everywhere, and this class supplies
- * the handful of static operations — numeric coercion, truth testing,
- * canonical rendering, string ordering — that M performs *on* those strings
+ * the handful of static operations, numeric coercion, truth testing,
+ * canonical rendering, string ordering, that M performs *on* those strings
  * at the point of use, rather than wrapping every value in an
  * {@code MValue} object that would just be unwrapped again at every SET/
  * WRITE/global-store boundary. The undefined-local-vs-empty-string
  * distinction (which "no value" cases need) is handled separately by
  * {@link Environment}, since that's a name-binding question, not a value
- * question — a bound value is always a real string, per M semantics.
+ * question, a bound value is always a real string, per M semantics.
  *
  * <h2>Numeric coercion ("numeric string" conversion)</h2>
  * M reads a *leading* numeric prefix off any string and treats the rest as
- * zero — {@code "12abc"} coerces to {@code 12}, {@code "abc"} coerces to
+ * zero, {@code "12abc"} coerces to {@code 12}, {@code "abc"} coerces to
  * {@code 0}, {@code "  12"} (leading spaces) coerces to {@code 0} (M does
- * NOT skip leading whitespace in numeric-string conversion — this is a
+ * NOT skip leading whitespace in numeric-string conversion, this is a
  * deliberate, well-known M quirk, not a parsing shortcut). This class
  * matches that behavior exactly rather than delegating to
  * {@code Subscript}'s canonical-number check, which answers a different
@@ -49,10 +49,10 @@ public final class MValue {
 
     /**
      * Coerce a string to its numeric value per M's leading-numeric-prefix
-     * rule. Never throws — a string with no valid leading numeric prefix
+     * rule. Never throws, a string with no valid leading numeric prefix
      * coerces to {@link BigDecimal#ZERO}, matching M's own tolerant
      * numeric-string conversion (arithmetic on a non-numeric string is not
-     * an error in M — it silently reads as zero).
+     * an error in M, it silently reads as zero).
      */
     public static BigDecimal toBigDecimal(String v) {
         if (v == null || v.isEmpty()) return BigDecimal.ZERO;
@@ -68,7 +68,7 @@ public final class MValue {
             int fracStart = j;
             while (j < n && Character.isDigit(v.charAt(j))) j++;
             if (j > fracStart) { i = j; } // only consume the '.' if at least one fractional digit follows
-            else if (sawIntDigits) { /* trailing lone '.', e.g. "12." — stop before it */ }
+            else if (sawIntDigits) { /* trailing lone '.', e.g. "12.", stop before it */ }
         }
         if (!sawIntDigits) return BigDecimal.ZERO; // no digits at all, e.g. "-", ".", "abc"
         String numericPrefix = v.substring(start, i);
@@ -90,7 +90,7 @@ public final class MValue {
     public static String canonical(BigDecimal n) {
         BigDecimal stripped = n.stripTrailingZeros();
         // stripTrailingZeros() on an exact integer can produce scientific-looking
-        // scale (e.g. 1E+2 for 100) — force plain notation, M has no exponent form.
+        // scale (e.g. 1E+2 for 100), force plain notation, M has no exponent form.
         String plain = stripped.toPlainString();
         if (plain.equals("-0")) return "0";
         if (plain.startsWith("-0.")) return plain; // -0.5 stays as-is; only bare "-0" collapses
@@ -100,7 +100,7 @@ public final class MValue {
     public static String numToString(BigDecimal n) { return canonical(n); }
 
     // -----------------------------------------------------------------------
-    // Arithmetic — all M arithmetic on this codebase's value model funnels
+    // Arithmetic, all M arithmetic on this codebase's value model funnels
     // through here so Interpreter's eval() stays a thin dispatch table.
     // -----------------------------------------------------------------------
 
@@ -124,7 +124,7 @@ public final class MValue {
         return canonical(q);
     }
 
-    /** Modulo: M's `#` operator — remainder after integer division, sign follows the divisor per M76. */
+    /** Modulo: M's `#` operator, remainder after integer division, sign follows the divisor per M76. */
     public static String mod(String a, String b) {
         BigDecimal bb = toBigDecimal(b);
         if (bb.compareTo(BigDecimal.ZERO) == 0) throw new MRuntimeException("<DIVIDE BY ZERO>");
@@ -137,7 +137,7 @@ public final class MValue {
         BigDecimal base = toBigDecimal(a);
         BigDecimal exp  = toBigDecimal(b);
         if (exp.stripTrailingZeros().scale() <= 0) {
-            // Integer exponent — exact via BigDecimal.pow (fast path, exact result).
+            // Integer exponent, exact via BigDecimal.pow (fast path, exact result).
             int e = exp.intValueExact();
             if (e >= 0) return canonical(base.pow(e, MC));
             return canonical(BigDecimal.ONE.divide(base.pow(-e), MC));
@@ -149,7 +149,7 @@ public final class MValue {
     }
 
     public static String neg(String a) { return canonical(toBigDecimal(a).negate()); }
-    /** Unary '+' — M coerces to numeric-canonical form, it does not just no-op. */
+    /** Unary '+', M coerces to numeric-canonical form, it does not just no-op. */
     public static String unaryPlus(String a) { return canonical(toBigDecimal(a)); }
 
     // -----------------------------------------------------------------------
@@ -159,9 +159,9 @@ public final class MValue {
     /**
      * M's `=` operator: numeric comparison if BOTH operands are canonical
      * numbers (per {@link com.phase.db.model.Subscript}'s canonical-number
-     * grammar — the exact same rule that decides numeric vs. string
+     * grammar, the exact same rule that decides numeric vs. string
      * subscript collation, reused here for consistency), otherwise exact
-     * string comparison. This is the real M76 rule — {@code =} is not
+     * string comparison. This is the real M76 rule, {@code =} is not
      * "always numeric": {@code "01"="1"} is FALSE (string compare, since
      * "01" isn't canonical) but {@code 1=1.0} is also FALSE for the same
      * reason ("1.0" isn't canonical either) while {@code 1=1} is TRUE.
@@ -183,20 +183,20 @@ public final class MValue {
         return bool(toBigDecimal(a).compareTo(toBigDecimal(b)) > 0);
     }
 
-    /** M's `_` string concatenation — plain, no coercion needed since both sides are already strings. */
+    /** M's `_` string concatenation, plain, no coercion needed since both sides are already strings. */
     public static String concat(String a, String b) { return a + b; }
 
     /** M's `[` "contains" operator: true iff `a` contains `b` as a substring. */
     public static String contains(String a, String b) { return bool(a.contains(b)); }
 
-    /** M's `]]` "sorts after" operator — per Subscript.ORDER's collation (numerics-then-strings), not plain string compare. */
+    /** M's `]]` "sorts after" operator, per Subscript.ORDER's collation (numerics-then-strings), not plain string compare. */
     public static String sortsAfter(String a, String b) {
         com.phase.db.model.Subscript sa = com.phase.db.model.Subscript.of(a);
         com.phase.db.model.Subscript sb = com.phase.db.model.Subscript.of(b);
         return bool(com.phase.db.model.Subscript.ORDER.compare(sa, sb) > 0);
     }
 
-    /** M's logical AND (`&`) — both operands' truthiness, not bitwise. */
+    /** M's logical AND (`&`), both operands' truthiness, not bitwise. */
     public static String and(String a, String b) { return bool(truthy(a) && truthy(b)); }
     /** M's logical OR (`!` as a binary operator, distinct from WRITE's `!` newline item). */
     public static String or(String a, String b) { return bool(truthy(a) || truthy(b)); }
@@ -204,8 +204,8 @@ public final class MValue {
     /**
      * M's `?` pattern-match operator, minimal 76-subset support: only the
      * simplest numeric/alpha code patterns (e.g. {@code X?1N}, {@code X?3A}
-     * — "exactly N of class C"). Full pattern-match grammar (repeat ranges,
-     * alternation, literals) is intentionally not attempted here — flagged
+     *, "exactly N of class C"). Full pattern-match grammar (repeat ranges,
+     * alternation, literals) is intentionally not attempted here, flagged
      * as a follow-up rather than silently mis-evaluating a complex pattern.
      */
     public static String matchesPattern(String value, String pattern) {

@@ -11,7 +11,7 @@ import java.util.List;
  * that references them. On crash recovery, a WalCommit whose dataOffset/
  * dataLength fall outside the file is discarded.
  *
- * JSON shape (M76 rewrite — see {@link WalChange} for the kind discriminator):
+ * JSON shape (M76 rewrite, see {@link WalChange} for the kind discriminator):
  *   { "tx": 42,
  *     "ts": "2025-01-01T00:00:00Z",
  *     "changes": [

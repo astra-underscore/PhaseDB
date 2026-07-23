@@ -42,7 +42,23 @@ public final class Environment {
         final NavigableMap<SubscriptPath, String> values = new TreeMap<>();
     }
 
+    /**
+     * A name bound to a live global reference rather than to its own
+     * storage — what {@code FOR EACH...JOIN var FROM globalRef} creates.
+     * Reading/writing/{@code $DATA}-ing/{@code KILL}-ing {@code var} or
+     * {@code var(subs...)} redirects to {@code globalName(prefix ++ subs)}
+     * in {@code PhaseDB} storage — this is a real alias to another
+     * global's data, not a copy, so it reflects concurrent writes and a
+     * write through it is a real write to that global. A name is at any
+     * moment EITHER an ordinary local OR a ref-binding, never both;
+     * binding shadows any existing ordinary local of the same name for as
+     * long as it's active, restored via the same frame-based stack
+     * discipline {@link #newVar} already uses.
+     */
+    private record GlobalBinding(String globalName, SubscriptPath prefix) {}
+
     private final Map<String, LocalVar> locals = new HashMap<>();
+    private final Map<String, GlobalBinding> refBindings = new HashMap<>();
 
     /**
      * One stack frame's pending NEW-restores, applied in reverse order on
@@ -74,18 +90,22 @@ public final class Environment {
     // NEW
     // -----------------------------------------------------------------------
 
-    /** {@code NEW name} — save current binding (or "was undefined"), clear it, restore on frame exit. */
+    /** {@code NEW name} — save current binding (local value OR ref-binding, or "was undefined"), clear it, restore on frame exit. */
     public void newVar(String name) {
-        LocalVar saved = locals.remove(name);
+        LocalVar savedLocal = locals.remove(name);
+        GlobalBinding savedBinding = refBindings.remove(name);
         frameRestores.peek().add(() -> {
-            if (saved == null) locals.remove(name);
-            else locals.put(name, saved);
+            locals.remove(name);
+            refBindings.remove(name);
+            if (savedBinding != null) refBindings.put(name, savedBinding);
+            else if (savedLocal != null) locals.put(name, savedLocal);
         });
     }
 
-    /** Bare {@code NEW} — stack-scope every currently-defined local. */
+    /** Bare {@code NEW} — stack-scope every currently-defined local AND every currently ref-bound name. */
     public void newAll() {
         List<String> names = new ArrayList<>(locals.keySet());
+        for (String n : refBindings.keySet()) if (!names.contains(n)) names.add(n);
         for (String n : names) newVar(n);
     }
 
@@ -113,6 +133,45 @@ public final class Environment {
             if (saved == null) locals.remove(name);
             else locals.put(name, saved);
         });
+    }
+
+    /**
+     * {@code JOIN name FROM globalName(prefix...)} — bind {@code name} as a
+     * transparent alias into another global's storage, per {@link
+     * GlobalBinding}'s doc. Saves whatever {@code name} was before (an
+     * ordinary local, a prior ref-binding, or neither) and restores it on
+     * frame exit, mirroring {@link #newVar}/{@link #alias}'s exact stack
+     * discipline — this is deliberately not a new lifetime model, just a
+     * new kind of thing that can occupy a name for the scope it's bound.
+     */
+    public void bindGlobalRef(String name, String globalName, SubscriptPath prefix) {
+        LocalVar savedLocal = locals.remove(name);
+        GlobalBinding savedBinding = refBindings.remove(name);
+        refBindings.put(name, new GlobalBinding(globalName, prefix));
+        frameRestores.peek().add(() -> {
+            refBindings.remove(name);
+            if (savedBinding != null) refBindings.put(name, savedBinding);
+            else if (savedLocal != null) locals.put(name, savedLocal);
+        });
+    }
+
+    /** True iff {@code name} currently resolves to a global reference (JOIN-bound), rather than being an ordinary local. */
+    public boolean isRefBound(String name) {
+        return refBindings.containsKey(name);
+    }
+
+    /** The (globalName, prefix) a ref-bound name currently redirects to. Throws if {@code name} isn't ref-bound — callers must check {@link #isRefBound} first. */
+    public String refBoundGlobal(String name) {
+        GlobalBinding b = refBindings.get(name);
+        if (b == null) throw new MRuntimeException("<INTERNAL> " + name + " is not ref-bound");
+        return b.globalName();
+    }
+
+    /** The stored prefix path a ref-bound name redirects to; combine with additional subscripts via {@code SubscriptPath} construction the same way {@code Expr.GlobalRef} subscripts already are. */
+    public SubscriptPath refBoundPrefix(String name) {
+        GlobalBinding b = refBindings.get(name);
+        if (b == null) throw new MRuntimeException("<INTERNAL> " + name + " is not ref-bound");
+        return b.prefix();
     }
 
     // -----------------------------------------------------------------------
@@ -144,7 +203,23 @@ public final class Environment {
         return v;
     }
 
+    /**
+     * Plain local write. Also clears any stale ref-binding for {@code
+     * name} first — an ordinary {@code set} always means "this name is now
+     * unambiguously an ordinary local," never a leftover JOIN binding
+     * shadowed underneath (retry-context restoration and CLOSURE
+     * CAPTURING both write fresh names via this path, and neither goes
+     * through {@link #newVar}/{@link #bindGlobalRef} first, so without
+     * this the old ref-binding would silently persist in {@code
+     * refBindings} until something else happened to overwrite or restore
+     * it, later resolving reads against completely the wrong global).
+     * {@code SET}'s own real assignment path never calls this directly for
+     * a ref-bound name (see {@code Interpreter.assign}, which checks
+     * ref-binding FIRST and redirects to the global instead) — this guard
+     * is specifically for callers establishing a fresh binding outright.
+     */
     public void set(String name, String value) {
+        refBindings.remove(name);
         locals
             .computeIfAbsent(name, k -> new LocalVar())
             .values.put(SubscriptPath.ROOT, value);
@@ -187,7 +262,9 @@ public final class Environment {
         return v;
     }
 
+    /** Subscripted local write. Also clears any stale ref-binding for {@code name} — see the bare {@link #set(String, String)} overload's doc for why. */
     public void set(String name, SubscriptPath path, String value) {
+        refBindings.remove(name);
         locals
             .computeIfAbsent(name, k -> new LocalVar())
             .values.put(path, value);

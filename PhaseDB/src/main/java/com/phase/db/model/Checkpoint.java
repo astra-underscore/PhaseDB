@@ -8,12 +8,12 @@ import java.util.*;
 /**
  * Compact snapshot written periodically as a type 0x03 entry.
  *
- * Stores only the LATEST revision per (file, path) — full history lives in
+ * Stores only the LATEST revision per (file, path), full history lives in
  * the WAL commit entries (type 0x02) interleaved in the data segment.
  *
  * <h2>M76 rewrite (design doc §3.4)</h2>
  * Each {@code Revision} now addresses exactly one scalar value at one exact
- * {@link SubscriptPath} — not a whole Pick-style record. {@code files} maps
+ * {@link SubscriptPath}, not a whole Pick-style record. {@code files} maps
  * each global name to a {@link NavigableMap} keyed by {@code SubscriptPath},
  * relying on {@link SubscriptPath}'s natural ordering (ancestor immediately
  * before its descendants) so that {@code subMap(prefix, prefix.subtreeUpperBound())}
@@ -34,7 +34,7 @@ import java.util.*;
  * </pre>
  *
  * Versioning: written at {@code PHASEDB\u0004} files (bumped from {@code \u0003}
- * because the on-disk checkpoint JSON shape changed incompatibly — see
+ * because the on-disk checkpoint JSON shape changed incompatibly, see
  * {@code PhaseDB}'s file-format javadoc for the migration note).
  */
 @JsonIgnoreProperties(ignoreUnknown = true)
@@ -65,7 +65,7 @@ public class Checkpoint {
      * Get-or-create the per-global revision map. Declaring {@code files} as
      * {@code NavigableMap} (not {@code Map}) is what makes Jackson choose
      * {@code TreeMap} on deserialization, constructed via its no-arg
-     * constructor — which means natural ordering, i.e. exactly
+     * constructor, which means natural ordering, i.e. exactly
      * {@link SubscriptPath#compareTo}. No explicit comparator wiring is
      * needed; this only documents why the declared type matters.
      */

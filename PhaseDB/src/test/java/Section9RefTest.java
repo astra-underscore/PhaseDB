@@ -85,7 +85,7 @@ public class Section9RefTest {
     @Test
     public void testRefNameBuiltFromExpression() {
         // The name itself can be an arbitrary expression, not just a bare
-        // local read — REF(...) takes any Expr for the name slot.
+        // local read, REF(...) takes any Expr for the name slot.
         runScript(
             " SET prefix=\"^ORD\"\n" +
             " SET suffix=\"ERS\"\n" +

@@ -1,6 +1,7 @@
 package com.phase.db.lang;
 
 import com.phase.db.PhaseDB;
+import com.phase.db.model.ChildInfo;
 import com.phase.db.model.Subscript;
 import com.phase.db.model.SubscriptPath;
 import java.io.IOException;
@@ -617,6 +618,8 @@ public final class Interpreter {
         if (stmt instanceof Stmt.DefineMacro s) return execDefineMacro(s);
         if (stmt instanceof Stmt.DropMacro s) return execDropMacro(s);
         if (stmt instanceof Stmt.MacroStmt s) return execMacroStmt(s);
+        if (stmt instanceof Stmt.JoinBind s) return execJoinBind(s);
+        if (stmt instanceof Stmt.JoinGuard s) return execJoinGuard(s);
         if (stmt instanceof Stmt.ConditionDecl) return true; // compile-time directive (registered by RoutineBuilder), no-op at runtime
         if (stmt instanceof Stmt.Signal s) return execSignal(s);
         if (stmt instanceof Stmt.HandledBlock s) return execHandledBlock(s);
@@ -666,49 +669,71 @@ public final class Interpreter {
         if (target instanceof Expr.RefTarget rt) {
             assign(resolveRefTarget(rt), value, expectedTx);
         } else if (target instanceof Expr.LocalRef r) {
+            JoinRef rb = refBindingOf(r.name());
+            if (rb != null) {
+                assignGlobalPath(rb.globalName(), rb.path(), value, expectedTx);
+                return;
+            }
             env.set(r.name(), value);
         } else if (target instanceof Expr.LocalIndex idx) {
+            JoinRef rb = refBindingOf(idx.name(), idx.subscripts());
+            if (rb != null) {
+                assignGlobalPath(rb.globalName(), rb.path(), value, expectedTx);
+                return;
+            }
             env.set(idx.name(), pathOf(idx.subscripts()), value);
         } else if (target instanceof Expr.GlobalRef g) {
             if (g.asOf() != null) throw new MRuntimeException(
                 "<SET ON READONLY> time-traveled global reference is read-only (design doc §2.3)"
             );
-            rejectReservedGlobal(g.name());
-            SubscriptPath gPath = pathOf(g.subscripts());
-            // §11.2: an overwriting SET must retire the OLD index entry (if
-            // any index covers this path and the value is actually
-            // changing) before staging the new one, or a stale primary key
-            // would keep answering $INDEXLOOKUP under its previous value
-            // forever. Reading the pre-write value is only attempted when
-            // some index actually covers this exact path, so an ordinary
-            // unindexed SET pays nothing extra.
-            String oldValueForIndex = indexedValueBeforeWrite(g.name(), gPath);
-            try {
-                if (!txStack.isEmpty()) {
-                    if (expectedTx != null) txStack
-                        .peek()
-                        .set(g.name(), gPath, value, expectedTx);
-                    else txStack.peek().set(g.name(), gPath, value);
-                } else {
-                    if (expectedTx != null) db.set(
-                        g.name(),
-                        gPath,
-                        value,
-                        expectedTx
-                    );
-                    else db.set(g.name(), gPath, value);
-                }
-            } catch (IOException e) {
-                throw new MRuntimeException("<IO ERROR> " + e.getMessage(), e);
-            }
-            if (
-                oldValueForIndex != null && !oldValueForIndex.equals(value)
-            ) removeIndexes(g.name(), gPath, oldValueForIndex);
-            // Phase 2: secondary index maintenance
-            maintainIndexes(g.name(), gPath, value);
+            assignGlobalPath(g.name(), pathOf(g.subscripts()), value, expectedTx);
         } else {
             throw new MRuntimeException("<SYNTAX> invalid SET target");
         }
+    }
+
+    /**
+     * The actual global-write effect (index maintenance, transaction-aware
+     * staging), factored out of {@code assign}'s {@code GlobalRef} branch
+     * so a SET through a JOIN-bound name goes through the exact same path
+     * a literal global reference already does — same index bookkeeping,
+     * same optimistic-concurrency {@code expectedTx} handling — rather
+     * than a simplified duplicate that would silently skip index upkeep
+     * for writes made through an aliased name.
+     */
+    private void assignGlobalPath(String globalName, SubscriptPath gPath, String value, Long expectedTx) {
+        rejectReservedGlobal(globalName);
+        // §11.2: an overwriting SET must retire the OLD index entry (if
+        // any index covers this path and the value is actually
+        // changing) before staging the new one, or a stale primary key
+        // would keep answering $INDEXLOOKUP under its previous value
+        // forever. Reading the pre-write value is only attempted when
+        // some index actually covers this exact path, so an ordinary
+        // unindexed SET pays nothing extra.
+        String oldValueForIndex = indexedValueBeforeWrite(globalName, gPath);
+        try {
+            if (!txStack.isEmpty()) {
+                if (expectedTx != null) txStack
+                    .peek()
+                    .set(globalName, gPath, value, expectedTx);
+                else txStack.peek().set(globalName, gPath, value);
+            } else {
+                if (expectedTx != null) db.set(
+                    globalName,
+                    gPath,
+                    value,
+                    expectedTx
+                );
+                else db.set(globalName, gPath, value);
+            }
+        } catch (IOException e) {
+            throw new MRuntimeException("<IO ERROR> " + e.getMessage(), e);
+        }
+        if (
+            oldValueForIndex != null && !oldValueForIndex.equals(value)
+        ) removeIndexes(globalName, gPath, oldValueForIndex);
+        // Phase 2: secondary index maintenance
+        maintainIndexes(globalName, gPath, value);
     }
 
     // ---- KILL ----------------------------------------------------------
@@ -739,26 +764,88 @@ public final class Interpreter {
         if (target instanceof Expr.RefTarget rt) {
             killOne(resolveRefTarget(rt));
         } else if (target instanceof Expr.LocalRef r) {
+            JoinRef rb = refBindingOf(r.name());
+            if (rb != null) {
+                killGlobalPath(rb.globalName(), rb.path());
+                return;
+            }
             env.kill(r.name());
         } else if (target instanceof Expr.LocalIndex idx) {
+            JoinRef rb = refBindingOf(idx.name(), idx.subscripts());
+            if (rb != null) {
+                killGlobalPath(rb.globalName(), rb.path());
+                return;
+            }
             env.killSubtree(idx.name(), pathOf(idx.subscripts()));
         } else if (target instanceof Expr.GlobalRef g) {
-            rejectReservedGlobal(g.name());
-            SubscriptPath path = pathOf(g.subscripts());
-            try {
-                String oldValue = db.get(g.name(), path);
-                if (!txStack.isEmpty()) {
-                    txStack.peek().killSubtree(g.name(), path);
-                } else {
-                    db.killSubtree(g.name(), path); // KILL always takes node+descendants for globals (Stmt.Kill doc)
-                }
-                if (oldValue != null) removeIndexes(g.name(), path, oldValue);
-            } catch (IOException e) {
-                throw new MRuntimeException("<IO ERROR> " + e.getMessage(), e);
-            }
+            killGlobalPath(g.name(), pathOf(g.subscripts()));
         } else {
             throw new MRuntimeException("<SYNTAX> invalid KILL target");
         }
+    }
+
+    /**
+     * The actual global-kill effect, factored out of {@code killOne}'s
+     * {@code GlobalRef} branch so a KILL through a JOIN-bound name (a
+     * transparent alias — see {@code Stmt.JoinBind}'s doc) has the exact
+     * same real effect as KILLing the equivalent literal global reference
+     * would, rather than merely un-binding the local name and leaving the
+     * actual data untouched.
+     */
+    private void killGlobalPath(String globalName, SubscriptPath path) {
+        rejectReservedGlobal(globalName);
+        try {
+            String oldValue = db.get(globalName, path);
+            if (!txStack.isEmpty()) {
+                txStack.peek().killSubtree(globalName, path);
+            } else {
+                db.killSubtree(globalName, path); // KILL always takes node+descendants for globals (Stmt.Kill doc)
+            }
+            if (oldValue != null) removeIndexes(globalName, path, oldValue);
+        } catch (IOException e) {
+            throw new MRuntimeException("<IO ERROR> " + e.getMessage(), e);
+        }
+    }
+
+    // ---- JOIN (cross-global binding, design doc §12) ---------------------
+
+    /**
+     * {@code JOIN name FROM globalRef [OUTER]} — re-resolves {@code
+     * globalRef}'s subscripts fresh (this runs once per loop iteration, per
+     * {@code Stmt.JoinBind}'s doc) and binds {@code name} to that exact
+     * (globalName, path) pair via {@link Environment#bindGlobalRef}. Does
+     * NOT check {@code $DATA} itself — that's {@link #execJoinGuard}'s job
+     * for the non-OUTER case, kept separate so OUTER can skip the check
+     * entirely rather than this method branching on a flag it would
+     * otherwise need to carry through to the guard anyway.
+     */
+    private boolean execJoinBind(Stmt.JoinBind s) {
+        SubscriptPath path = pathOf(s.globalRef().subscripts());
+        env.bindGlobalRef(s.name(), s.globalRef().name(), path);
+        return true;
+    }
+
+    /**
+     * Inner-join row filter: {@code QUIT} the current loop iteration if
+     * {@code name} (just bound by the preceding {@link Stmt.JoinBind} in
+     * the same lowered sequence) has no data at all in its target global.
+     * Mirrors bare {@code FOR EACH}'s own {@code QUIT:var=""} guard
+     * immediately preceding this in the expansion — same mechanism
+     * (returning {@code false} after repositioning control via {@code
+     * QUIT}'s existing signal), just a different condition.
+     */
+    private boolean execJoinGuard(Stmt.JoinGuard s) {
+        if (!env.isRefBound(s.name())) {
+            throw new MRuntimeException(
+                "<INTERNAL> JoinGuard on '" + s.name() + "' which is not ref-bound"
+            );
+        }
+        String globalName = env.refBoundGlobal(s.name());
+        SubscriptPath path = env.refBoundPrefix(s.name());
+        if (db.data(globalName, path) == 0) {
+            return execQuit(new Stmt.Quit(null, null));
+        }
+        return true;
     }
 
     // ---- WRITE -----------------------------------------------------------
@@ -799,13 +886,25 @@ public final class Interpreter {
         Expr target = wt.target();
         try {
             if (target instanceof Expr.LocalRef r) {
-                writeTreeLines(
-                    r.name(),
-                    env.subtreeValues(r.name(), SubscriptPath.ROOT).entrySet()
-                );
+                JoinRef rb = refBindingOf(r.name());
+                if (rb != null) {
+                    List<Map.Entry<SubscriptPath, String>> entries = db.dumpSubtree(rb.globalName(), rb.path());
+                    writeTreeLines("^" + rb.globalName(), entries);
+                } else {
+                    writeTreeLines(
+                        r.name(),
+                        env.subtreeValues(r.name(), SubscriptPath.ROOT).entrySet()
+                    );
+                }
             } else if (target instanceof Expr.LocalIndex idx) {
-                SubscriptPath base = pathOf(idx.subscripts());
-                writeTreeLines(idx.name(), env.subtreeValues(idx.name(), base).entrySet());
+                JoinRef rb = refBindingOf(idx.name(), idx.subscripts());
+                if (rb != null) {
+                    List<Map.Entry<SubscriptPath, String>> entries = db.dumpSubtree(rb.globalName(), rb.path());
+                    writeTreeLines("^" + rb.globalName(), entries);
+                } else {
+                    SubscriptPath base = pathOf(idx.subscripts());
+                    writeTreeLines(idx.name(), env.subtreeValues(idx.name(), base).entrySet());
+                }
             } else if (target instanceof Expr.GlobalRef g) {
                 SubscriptPath base = pathOf(g.subscripts());
                 List<Map.Entry<SubscriptPath, String>> entries;
@@ -947,6 +1046,29 @@ public final class Interpreter {
         for (Expr subject : s.subjects()) subjectValues.add(eval(subject));
         for (Stmt.WhenClause clause : s.clauses()) {
             if (evaluateClauseMatches(clause, subjectValues)) {
+                // A bare-DO body (WHEN test DO, opening a dot-indented
+                // block) is the one case that depends on the interpreter's
+                // LIVE pcLine matching where it's actually written in
+                // source — Stmt.Do has no body field of its own; execDo
+                // reads pcLine directly, pushes a Frame anchored there, and
+                // advances pcLine+1 expecting the real dotted body to
+                // follow (see execDo's doc and WhenClause.lineIndex's doc
+                // for the full story of why this repositioning is
+                // required). Every OTHER body kind (a plain statement, a
+                // same-line Seq) doesn't care what pcLine is — it only
+                // reads its own already-parsed fields — so this is
+                // deliberately scoped to just the bare-DO case rather than
+                // repositioning unconditionally, which would risk
+                // disturbing any of this interpreter's other ~39 direct
+                // pcLine touch points in ways not audited here.
+                if (
+                    clause.body() instanceof Stmt.Do d &&
+                    d.target() == null &&
+                    clause.lineIndex() >= 0
+                ) {
+                    pcLine = clause.lineIndex();
+                    pcStmt = 0;
+                }
                 return execute(clause.body(), line);
             }
         }
@@ -1049,7 +1171,18 @@ public final class Interpreter {
             pcStmt = fs.stmtAfterFor;
             return true;
         }
-        String cur = env.isDefined(fs.var) ? env.get(fs.var) : "0";
+        JoinRef rb = refBindingOf(fs.var);
+        String cur;
+        if (rb != null) {
+            try {
+                String v = db.get(rb.globalName(), rb.path());
+                cur = v != null ? v : "0";
+            } catch (IOException e) {
+                throw new MRuntimeException("<IO ERROR> " + e.getMessage(), e);
+            }
+        } else {
+            cur = env.isDefined(fs.var) ? env.get(fs.var) : "0";
+        }
         java.math.BigDecimal next = MValue.toBigDecimal(cur).add(fs.increment);
         if (fs.stop != null) {
             boolean continueLoop =
@@ -1058,7 +1191,11 @@ public final class Interpreter {
                     : next.compareTo(fs.stop) >= 0;
             if (!continueLoop) return false; // terminate: pop and fall through
         }
-        env.set(fs.var, MValue.canonical(next));
+        if (rb != null) {
+            assignGlobalPath(rb.globalName(), rb.path(), MValue.canonical(next), null);
+        } else {
+            env.set(fs.var, MValue.canonical(next));
+        }
         pcLine = fs.line;
         pcStmt = fs.stmtAfterFor;
         return true;
@@ -1211,9 +1348,16 @@ public final class Interpreter {
         for (int i = 0; i < args.size(); i++) {
             Expr.CallArg arg = args.get(i);
             if (arg.byRef()) {
-                if (!(arg.value() instanceof Expr.LocalRef)) {
+                if (!(arg.value() instanceof Expr.LocalRef lr)) {
                     throw new MRuntimeException(
                         "<SYNTAX> CALL/DO '&' reference argument must be a bare local variable"
+                    );
+                }
+                if (env.isRefBound(lr.name())) {
+                    throw new MRuntimeException(
+                        "<NOTIMPL> '&" + lr.name() + "' cannot be passed by reference: " +
+                            "it is JOIN-bound to a global reference, and Environment.alias() " +
+                            "only aliases between two locals' own storage, not into a JOIN binding"
                     );
                 }
             } else {
@@ -1899,14 +2043,22 @@ public final class Interpreter {
 
     private String evalPathQuery(Expr.PathQuery q) {
         String globalName = q.graphRef().name();
-        // Build the prefix up to (but not including) the source vertex.
-        // graphRef is ^G(graphName, src), so subscripts = [graphName, src].
-        // Edge storage: ^G(graphName, src, "EDGES", dst) = weight
+        // graphRef is ^G(...arbitrary prefix..., src) — mirrors
+        // execEdgeCreate's own subs.add(eval(sub)) loop exactly, since
+        // EDGE FROM already accepts any subscript depth before EDGES,dst
+        // (a graph can be as shallow as ^G(vertex), occupying the whole
+        // global, or as deep as ^G(a,b,c,vertex)); PATH FROM/SHORTEST FROM
+        // must accept the same shapes rather than assuming a fixed
+        // (graphName, src) arity.
         List<String> subsEval = new ArrayList<>();
         for (Expr sub : q.graphRef().subscripts()) subsEval.add(eval(sub));
-        // subsEval = [graphName, src]
-        String graphName = subsEval.get(0);
-        String src = subsEval.get(1);
+        if (subsEval.isEmpty()) {
+            throw new MRuntimeException(
+                "<SYNTAX> PATH/SHORTEST FROM requires at least a source vertex, e.g. ^G(vertex)"
+            );
+        }
+        String src = subsEval.get(subsEval.size() - 1);
+        List<String> prefix = subsEval.subList(0, subsEval.size() - 1);
         String dst = eval(q.dst());
         int limit = 500;
         if (q.limit() != null) {
@@ -1915,35 +2067,79 @@ public final class Interpreter {
             } catch (Exception ignored) {}
         }
         if (q.shortest()) {
-            return dijkstra(globalName, graphName, src, dst, limit);
+            return dijkstra(globalName, prefix, src, dst, limit, q.undirected());
         } else {
-            return bfs(globalName, graphName, src, dst, limit);
+            return bfs(globalName, prefix, src, dst, limit, q.undirected());
         }
     }
 
-    /** Build a SubscriptPath for the edge list of a vertex. */
+    /**
+     * Build a SubscriptPath for the edge list of a vertex, given an
+     * arbitrary-length prefix (design doc/handbook §10: EDGE FROM
+     * ^G(...) TO dst accepts any subscript path before appending
+     * "EDGES",dst — a graph can be as shallow as ^G(vertex), a single flat
+     * graph occupying the whole global, or as deep as ^G(a,b,c,vertex)).
+     * This mirrors execEdgeCreate's own subs.add(eval(sub)) loop exactly,
+     * rather than assuming a fixed (graphName, vertex) shape.
+     */
     private com.phase.db.model.SubscriptPath edgesPath(
         String globalName,
-        String graphName,
+        List<String> prefix,
         String vertex
     ) {
+        List<String> subs = new ArrayList<>(prefix);
+        subs.add(vertex);
+        subs.add("EDGES");
         return com.phase.db.model.SubscriptPath.ofStrings(
-            graphName,
-            vertex,
-            "EDGES"
+            subs.toArray(new String[0])
         );
     }
 
-    /** Enumerate outbound neighbours of `vertex` in `graphName` stored in global `globalName`. */
+    /**
+     * Enumerate neighbours of `vertex` under an arbitrary-length graph path
+     * prefix in global `globalName`. Outbound neighbours (vertex's own
+     * EDGES children) are a direct subscript lookup — cheap, O(out-degree).
+     *
+     * When {@code undirected} is true, ALSO discovers inbound neighbours —
+     * every OTHER vertex under the same {@code prefix} that has an edge
+     * pointing AT {@code vertex}. There is no reverse-edge index anywhere
+     * in PhaseDB (design doc §10: EDGE FROM only ever writes an outbound
+     * EDGES child, never a matching reverse entry), so this is NOT a cheap
+     * lookup — it walks every sibling vertex under {@code prefix} via
+     * {@code db.listChildren} and checks each one's own EDGES list for
+     * {@code vertex}, i.e. O(vertices-in-graph) per traversal step rather
+     * than O(1). This is the correct, and only possible, way to answer
+     * "who points at me" without a registry that doesn't exist — callers
+     * asking for UNDIRECTED traversal are accepting that cost explicitly.
+     */
     private List<String> neighbours(
         String globalName,
-        String graphName,
+        List<String> prefix,
+        String vertex,
+        boolean undirected
+    ) {
+        List<String> result = new ArrayList<>(outboundNeighbours(globalName, prefix, vertex));
+        if (undirected) {
+            for (String sibling : siblingVertices(globalName, prefix, vertex)) {
+                if (outboundNeighbours(globalName, prefix, sibling).contains(vertex)
+                    && !result.contains(sibling)) {
+                    result.add(sibling);
+                }
+            }
+        }
+        return result;
+    }
+
+    /** Outbound-only neighbours: `vertex`'s own EDGES children. */
+    private List<String> outboundNeighbours(
+        String globalName,
+        List<String> prefix,
         String vertex
     ) {
         List<String> result = new ArrayList<>();
         com.phase.db.model.SubscriptPath edgesParent = edgesPath(
             globalName,
-            graphName,
+            prefix,
             vertex
         );
         // Start: child path with empty-string sentinel
@@ -1964,25 +2160,61 @@ public final class Interpreter {
         return result;
     }
 
-    /** Get edge weight for globalName(graphName, src, EDGES, dst). */
+    /** Every vertex-shaped sibling under `prefix` other than `vertex` itself — the candidate set for inbound-edge discovery. */
+    private List<String> siblingVertices(
+        String globalName,
+        List<String> prefix,
+        String vertex
+    ) {
+        List<Subscript> subs = new ArrayList<>(prefix.size());
+        for (String p : prefix) subs.add(Subscript.of(p));
+        SubscriptPath prefixPath = subs.isEmpty()
+            ? SubscriptPath.ROOT
+            : SubscriptPath.of(subs);
+        List<String> result = new ArrayList<>();
+        for (ChildInfo c : db.listChildren(globalName, prefixPath)) {
+            String seg = c.path().last().asString();
+            if (!seg.equals(vertex)) result.add(seg);
+        }
+        return result;
+    }
+
+    /** Get edge weight for globalName(prefix..., src, EDGES, dst). When {@code undirected}, falls back to the reverse edge's weight if the forward one doesn't exist. */
     private java.math.BigDecimal edgeWeight(
         String globalName,
-        String graphName,
+        List<String> prefix,
+        String src,
+        String dst,
+        boolean undirected
+    ) {
+        java.math.BigDecimal forward = edgeWeightDirected(globalName, prefix, src, dst);
+        if (forward != null) return forward;
+        if (undirected) {
+            java.math.BigDecimal reverse = edgeWeightDirected(globalName, prefix, dst, src);
+            if (reverse != null) return reverse;
+        }
+        return java.math.BigDecimal.ZERO;
+    }
+
+    /** Returns the stored weight for the directed edge src->dst, or null if that edge doesn't exist at all. */
+    private java.math.BigDecimal edgeWeightDirected(
+        String globalName,
+        List<String> prefix,
         String src,
         String dst
     ) {
         try {
+            List<String> subs = new ArrayList<>(prefix);
+            subs.add(src);
+            subs.add("EDGES");
+            subs.add(dst);
             String v = db.get(
                 globalName,
                 com.phase.db.model.SubscriptPath.ofStrings(
-                    graphName,
-                    src,
-                    "EDGES",
-                    dst
+                    subs.toArray(new String[0])
                 )
             );
-            if (v == null) return java.math.BigDecimal.ZERO;
-            return MValue.toBigDecimal(v);
+            return v == null ? null : MValue.toBigDecimal(v);
         } catch (IOException e) {
             throw new MRuntimeException(
                 "<IO ERROR> edge weight: " + e.getMessage(),
@@ -1993,10 +2225,11 @@ public final class Interpreter {
 
     private String bfs(
         String globalName,
-        String graphName,
+        List<String> prefix,
         String src,
         String dst,
-        int limit
+        int limit,
+        boolean undirected
     ) {
         if (src.equals(dst)) return src;
         java.util.Queue<String> queue = new java.util.ArrayDeque<>();
@@ -2015,7 +2248,7 @@ public final class Interpreter {
             }
             String curr = queue.poll();
             visitedCount++;
-            for (String nb : neighbours(globalName, graphName, curr)) {
+            for (String nb : neighbours(globalName, prefix, curr, undirected)) {
                 if (!visited.contains(nb)) {
                     visited.add(nb);
                     parent.put(nb, curr);
@@ -2029,10 +2262,11 @@ public final class Interpreter {
 
     private String dijkstra(
         String globalName,
-        String graphName,
+        List<String> prefix,
         String src,
         String dst,
-        int limit
+        int limit,
+        boolean undirected
     ) {
         if (src.equals(dst)) return src;
         class Node implements Comparable<Node> {
@@ -2069,12 +2303,13 @@ public final class Interpreter {
             if (curr.equals(dst)) return reconstructPath(parent, dst);
             if (currNode.dist.compareTo(dists.get(curr)) > 0) continue;
             visitedCount++;
-            for (String nb : neighbours(globalName, graphName, curr)) {
+            for (String nb : neighbours(globalName, prefix, curr, undirected)) {
                 java.math.BigDecimal w = edgeWeight(
                     globalName,
-                    graphName,
+                    prefix,
                     curr,
-                    nb
+                    nb,
+                    undirected
                 );
                 java.math.BigDecimal newDist = currNode.dist.add(w);
                 if (
@@ -3118,6 +3353,16 @@ public final class Interpreter {
      * common path where no one is handling anything.
      */
     private String readLocal(Expr.LocalRef r) {
+        JoinRef rb = refBindingOf(r.name());
+        if (rb != null) {
+            try {
+                String v = db.get(rb.globalName(), rb.path());
+                if (v == null) throw undefinedGlobal(rb.globalName(), rb.path());
+                return v;
+            } catch (IOException ex) {
+                throw new MRuntimeException("<IO ERROR> " + ex.getMessage(), ex);
+            }
+        }
         if (handlerStack.isEmpty()) return env.get(r.name());
         try {
             return env.get(r.name());
@@ -3127,6 +3372,16 @@ public final class Interpreter {
     }
 
     private String readLocalIndex(Expr.LocalIndex idx) {
+        JoinRef rb = refBindingOf(idx.name(), idx.subscripts());
+        if (rb != null) {
+            try {
+                String v = db.get(rb.globalName(), rb.path());
+                if (v == null) throw undefinedGlobal(rb.globalName(), rb.path());
+                return v;
+            } catch (IOException ex) {
+                throw new MRuntimeException("<IO ERROR> " + ex.getMessage(), ex);
+            }
+        }
         if (handlerStack.isEmpty()) return env.get(
             idx.name(),
             pathOf(idx.subscripts())
@@ -3373,11 +3628,16 @@ public final class Interpreter {
 
     /** {@code $DATA(target)} — works for both locals and globals, live or (bare form only — no time-travel $DATA in the 76 grammar) subscripted. */
     private int evalData(Expr target) throws IOException {
-        if (target instanceof Expr.LocalRef r) return env.data(r.name());
-        if (target instanceof Expr.LocalIndex idx) return env.data(
-            idx.name(),
-            pathOf(idx.subscripts())
-        );
+        if (target instanceof Expr.LocalRef r) {
+            JoinRef rb = refBindingOf(r.name());
+            if (rb != null) return db.data(rb.globalName(), rb.path());
+            return env.data(r.name());
+        }
+        if (target instanceof Expr.LocalIndex idx) {
+            JoinRef rb = refBindingOf(idx.name(), idx.subscripts());
+            if (rb != null) return db.data(rb.globalName(), rb.path());
+            return env.data(idx.name(), pathOf(idx.subscripts()));
+        }
         if (target instanceof Expr.GlobalRef g) {
             SubscriptPath path = pathOf(g.subscripts());
             if (g.asOf() == null) return db.data(g.name(), path);
@@ -3392,6 +3652,11 @@ public final class Interpreter {
     /** {@code $ORDER(target)} — next sibling subscript, or "" (empty string, M convention) if none. */
     private String evalOrder(Expr target) {
         if (target instanceof Expr.LocalIndex idx) {
+            JoinRef rb = refBindingOf(idx.name(), idx.subscripts());
+            if (rb != null) {
+                SubscriptPath next = db.order(rb.globalName(), rb.path());
+                return next == null ? "" : next.last().asString();
+            }
             SubscriptPath next = env.order(
                 idx.name(),
                 pathOf(idx.subscripts())
@@ -3418,12 +3683,20 @@ public final class Interpreter {
         Expr target = args.get(0);
         String dflt = args.size() > 1 ? eval(args.get(1)) : "";
         try {
-            if (target instanceof Expr.LocalRef r) return env.isDefined(
-                r.name()
-            )
-                ? env.get(r.name())
-                : dflt;
+            if (target instanceof Expr.LocalRef r) {
+                JoinRef rb = refBindingOf(r.name());
+                if (rb != null) {
+                    String v = db.get(rb.globalName(), rb.path());
+                    return v != null ? v : dflt;
+                }
+                return env.isDefined(r.name()) ? env.get(r.name()) : dflt;
+            }
             if (target instanceof Expr.LocalIndex idx) {
+                JoinRef rb = refBindingOf(idx.name(), idx.subscripts());
+                if (rb != null) {
+                    String v = db.get(rb.globalName(), rb.path());
+                    return v != null ? v : dflt;
+                }
                 SubscriptPath p = pathOf(idx.subscripts());
                 return env.isDefined(idx.name(), p)
                     ? env.get(idx.name(), p)
@@ -3508,6 +3781,38 @@ public final class Interpreter {
         List<Subscript> segs = new ArrayList<>(subscriptExprs.size());
         for (Expr e : subscriptExprs) segs.add(Subscript.of(eval(e)));
         return SubscriptPath.of(segs);
+    }
+
+    /**
+     * A resolved (globalName, path) pair — what a ref-bound local name
+     * redirects to, combining {@link Environment#refBoundPrefix} with
+     * whatever extra subscripts the reference site itself supplies (e.g.
+     * {@code customer("NAME")}'s {@code "NAME"} appended onto the JOIN's
+     * own bound prefix). Every {@code LocalRef}/{@code LocalIndex} touch
+     * point in this class checks {@link #refBindingOf} first and, if
+     * non-null, redirects to the equivalent {@code PhaseDB}/{@code
+     * Expr.GlobalRef} operation instead of touching {@code Environment}'s
+     * ordinary local storage at all — this is the one place that
+     * combination logic lives, rather than each of the ~20 call sites
+     * reimplementing "is this name ref-bound, and if so what's the full
+     * path" independently.
+     */
+    private record JoinRef(String globalName, SubscriptPath path) {}
+
+    /** Returns the resolved global reference for {@code name}+{@code extraSubscripts} if it's ref-bound, or null if {@code name} is an ordinary local. */
+    private JoinRef refBindingOf(String name, List<Expr> extraSubscriptExprs) {
+        if (!env.isRefBound(name)) return null;
+        String globalName = env.refBoundGlobal(name);
+        SubscriptPath prefix = env.refBoundPrefix(name);
+        if (extraSubscriptExprs.isEmpty()) return new JoinRef(globalName, prefix);
+        List<Subscript> segs = new ArrayList<>(prefix.segments());
+        for (Expr e : extraSubscriptExprs) segs.add(Subscript.of(eval(e)));
+        return new JoinRef(globalName, SubscriptPath.of(segs));
+    }
+
+    /** Convenience overload for a bare (unsubscripted) reference to a possibly ref-bound name. */
+    private JoinRef refBindingOf(String name) {
+        return refBindingOf(name, List.of());
     }
 
     // -----------------------------------------------------------------------

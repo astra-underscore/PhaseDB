@@ -7,9 +7,9 @@ import java.util.List;
  * Tokenizes one logical M76 source line into a flat {@link Token} list.
  *
  * <h2>Scope: one line at a time</h2>
- * M's grammar (design doc §1) is fundamentally line-oriented — {@code IF}/
+ * M's grammar (design doc §1) is fundamentally line-oriented, {@code IF}/
  * {@code FOR} scope is "rest of the current line," {@code DO}/{@code GOTO}
- * targets are line-tag-relative — so this tokenizer deliberately operates on
+ * targets are line-tag-relative, so this tokenizer deliberately operates on
  * one line of source text per call. Multi-line routine source (§1.2) is
  * split into lines by the caller (the future {@code Routine} loader) before
  * reaching this class; this keeps "where does a line end" a trivial,
@@ -20,7 +20,7 @@ import java.util.List;
  * M commands and intrinsic names are case-insensitive in real M76
  * (`WRITE` = `Write` = `write`), but local/global variable names ARE
  * case-sensitive. The tokenizer does not normalize case on any
- * {@code NAME}/{@code INTRINSIC} token — it preserves exactly what was
+ * {@code NAME}/{@code INTRINSIC} token, it preserves exactly what was
  * written. Case-insensitive matching of command keywords against their full
  * and abbreviated forms is the parser's job (it already has to do
  * abbreviation matching, e.g. {@code S} for {@code SET}, {@code W} for
@@ -29,10 +29,10 @@ import java.util.List;
  *
  * <h2>What's NOT handled here</h2>
  * Indirection ({@code @}) is lexed as a single {@link Token.Type#AT} token
- * but not expanded — per design doc §1.3, deferred features are tracked
+ * but not expanded, per design doc §1.3, deferred features are tracked
  * explicitly rather than silently mishandled; {@code @} just isn't
  * evaluated by anything downstream yet. Routine line-tags/labels at the
- * start of a line are NOT tokenized specially here either — a label is
+ * start of a line are NOT tokenized specially here either, a label is
  * lexically just a {@code NAME} at column 0 with no leading space; the
  * routine loader (§1.2) is what gives that position meaning.
  */
@@ -131,7 +131,7 @@ public final class Tokenizer {
         int start = pos;
         pos++; // skip ';'
         int textStart = pos;
-        pos = len; // ';' always runs to end of line — M has no block comments
+        pos = len; // ';' always runs to end of line, M has no block comments
         return mk(Token.Type.COMMENT, src.substring(textStart, pos), start, pos);
     }
 
@@ -175,7 +175,7 @@ public final class Tokenizer {
         }
     }
 
-    /** Digits, optional single '.', digits — no exponent notation at the 76 level (design doc §3.2 mirrors this for subscripts; literals follow the same grammar). */
+    /** Digits, optional single '.', digits, no exponent notation at the 76 level (design doc §3.2 mirrors this for subscripts; literals follow the same grammar). */
     private Token readNumber() {
         int start = pos;
         while (Character.isDigit(cur())) pos++;
@@ -195,12 +195,12 @@ public final class Tokenizer {
 
     /**
      * Bare name: command word, intrinsic-without-{@code $} is not a thing
-     * (those always need the sigil — see {@link #readIntrinsicOrSvnDollar}),
+     * (those always need the sigil, see {@link #readIntrinsicOrSvnDollar}),
      * local variable, or (immediately after a {@code CARET} token, which
-     * this method doesn't know about — that's parser context) a global
+     * this method doesn't know about, that's parser context) a global
      * name. First character must be a letter or {@code %}; subsequent
      * characters are letters or digits (no {@code %} after the first
-     * position — matches the cited grammar exactly: ASCII {@code %a-zA-Z0-9}
+     * position, matches the cited grammar exactly: ASCII {@code %a-zA-Z0-9}
      * with the leading character restricted to non-numeric).
      */
     private Token readName() {
@@ -212,16 +212,16 @@ public final class Tokenizer {
 
     /**
      * {@code $NAME} (intrinsic system variable or function) or {@code $$NAME}
-     * (extrinsic — lexed for completeness but the parser must reject it per
+     * (extrinsic, lexed for completeness but the parser must reject it per
      * design doc §1.3, post-76 scope) or a bare {@code $} (function-argument
-     * indirection edge case — returned as {@link Token.Type#DOLLAR} and left
+     * indirection edge case, returned as {@link Token.Type#DOLLAR} and left
      * to the parser).
      */
     private Token readIntrinsicOrSvnDollar() {
         int start = pos;
         pos++; // first '$'
         if (cur() == '$') {
-            // Extrinsic $$NAME — still lex the full name so the parser can
+            // Extrinsic $$NAME, still lex the full name so the parser can
             // produce a precise "extrinsics not supported" error instead of
             // a confusing tokenization failure.
             pos++;
@@ -233,7 +233,7 @@ public final class Tokenizer {
         pos++; while (isNameContinue(cur())) pos++;
         return mk(Token.Type.INTRINSIC, src.substring(start, pos), start, pos);
         // Note: src.substring(start, pos) includes the '$'/'$$' prefix, e.g.
-        // "$DATA", "$$FOO" — the parser strips/inspects the prefix itself
+        // "$DATA", "$$FOO", the parser strips/inspects the prefix itself
         // since it's the one deciding intrinsic-vs-extrinsic, not the lexer.
     }
 

@@ -6,7 +6,7 @@ import java.util.List;
 
 /**
  * An immutable, ordered sequence of {@link Subscript}s addressing one node in
- * a global's sparse tree — e.g. {@code ^ORDERS(id,"LINES",1)} is the path
+ * a global's sparse tree, e.g. {@code ^ORDERS(id,"LINES",1)} is the path
  * {@code [id, "LINES", 1]} within the {@code ORDERS} file.
  *
  * <h2>Ordering invariant</h2>
@@ -15,11 +15,11 @@ import java.util.List;
  * {@code [id,"LINES",1]}. This is standard lexicographic-with-shorter-prefix-first
  * ordering over the segment list, using {@link Subscript#ORDER} per segment.
  * It is what makes "this node and everything beneath it" a single contiguous
- * range in a {@code NavigableMap<SubscriptPath, Revision>} — see
+ * range in a {@code NavigableMap<SubscriptPath, Revision>}, see
  * {@link #subtreeUpperBound()}.
  *
  * <p>Two distinct {@code SubscriptPath} instances are never used to represent
- * the same logical path — equality and the comparator agree (segments equal
+ * the same logical path, equality and the comparator agree (segments equal
  * iff {@code compareTo} returns 0), which is required for correct
  * {@code NavigableMap} behavior.
  */
@@ -29,7 +29,7 @@ public final class SubscriptPath implements Comparable<SubscriptPath> {
 
     /**
      * True only for the synthetic path produced by {@link #subtreeUpperBound()}.
-     * Such a path is not a real node address — its {@code segments} list holds
+     * Such a path is not a real node address, its {@code segments} list holds
      * the same prefix as the path it was derived from, and {@link #compareTo}
      * treats it as sorting strictly after that prefix and every one of its
      * descendants. It must never be stored, written, or treated as a real
@@ -46,11 +46,11 @@ public final class SubscriptPath implements Comparable<SubscriptPath> {
         this.isUpperBoundSentinel = isUpperBoundSentinel;
     }
 
-    /** The root path — zero segments. Not itself a valid node address in most contexts;
+    /** The root path, zero segments. Not itself a valid node address in most contexts;
      *  callers normally start from {@link #of(Subscript)} for a top-level id. */
     public static final SubscriptPath ROOT = new SubscriptPath(List.of());
 
-    /** Build a single-segment path (the old "id" concept — the top-level subscript). */
+    /** Build a single-segment path (the old "id" concept, the top-level subscript). */
     public static SubscriptPath of(Subscript first) {
         return new SubscriptPath(List.of(first));
     }
@@ -81,7 +81,7 @@ public final class SubscriptPath implements Comparable<SubscriptPath> {
         return new SubscriptPath(segments.subList(0, segments.size() - 1));
     }
 
-    /** True iff {@code this} is a (possibly equal) prefix of {@code other} —
+    /** True iff {@code this} is a (possibly equal) prefix of {@code other},
      *  i.e. {@code other} is this node or one of its descendants. */
     public boolean isPrefixOf(SubscriptPath other) {
         if (segments.size() > other.segments.size()) return false;
@@ -98,7 +98,7 @@ public final class SubscriptPath implements Comparable<SubscriptPath> {
 
     public int depth() { return segments.size(); }
 
-    /** The first (top-level) subscript — the old "id" concept. Throws if this path is empty. */
+    /** The first (top-level) subscript, the old "id" concept. Throws if this path is empty. */
     public Subscript first() {
         if (segments.isEmpty()) throw new IllegalStateException("SubscriptPath has no segments");
         return segments.get(0);
@@ -116,7 +116,7 @@ public final class SubscriptPath implements Comparable<SubscriptPath> {
      * A synthetic path guaranteed to sort strictly after every descendant of
      * this path (and after this path itself), but before any path that
      * diverges from this prefix with a strictly greater subscript at or
-     * before this depth — i.e. it is the exclusive upper bound for
+     * before this depth, i.e. it is the exclusive upper bound for
      * {@code NavigableMap.subMap(this, this.subtreeUpperBound())} to yield
      * exactly "this node and everything beneath it."
      *
@@ -124,7 +124,7 @@ public final class SubscriptPath implements Comparable<SubscriptPath> {
      * a sentinel; {@link #compareTo} special-cases that marker to sort after
      * any non-sentinel path with the same prefix, regardless of how many
      * additional real segments that path has. It must never be used as an
-     * actual storage key — only as a {@code subMap} bound.
+     * actual storage key, only as a {@code subMap} bound.
      */
     public SubscriptPath subtreeUpperBound() {
         return new SubscriptPath(segments, true);

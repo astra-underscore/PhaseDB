@@ -6,7 +6,7 @@ import java.util.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * Tests for {@link GlobalRanges} — the subtree-range and immediate-children
+ * Tests for {@link GlobalRanges}, the subtree-range and immediate-children
  * primitives that {@code KILL} and {@code $ORDER} are built on.
  *
  * Uses a hand-built {@code NavigableMap<SubscriptPath, String>} (the value

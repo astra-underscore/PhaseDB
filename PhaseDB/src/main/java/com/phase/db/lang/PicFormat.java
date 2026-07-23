@@ -17,12 +17,12 @@ import java.util.concurrent.ConcurrentMap;
  *
  * <h2>Mask grammar</h2>
  * <ul>
- *   <li>{@code 9} — one digit position (DIGIT-CODE / DECIMAL modes).</li>
- *   <li>{@code X} — one text/character position (TEXT mode).</li>
- *   <li>{@code V} — the assumed decimal point (DECIMAL mode only); unlike
+ *   <li>{@code 9}, one digit position (DIGIT-CODE / DECIMAL modes).</li>
+ *   <li>{@code X}, one text/character position (TEXT mode).</li>
+ *   <li>{@code V}, the assumed decimal point (DECIMAL mode only); unlike
  *       strict COBOL storage-layout PICTURE (where {@code V} does not
  *       occupy a printed column), this is a pure display formatter, so
- *       {@code V} prints as a literal {@code .} — the whole point of
+ *       {@code V} prints as a literal {@code .}, the whole point of
  *       formatting a value for {@code WRITE} is to produce something a
  *       human reads, and an invisible decimal point would defeat that.</li>
  *   <li>{@code (n)} immediately after a {@code 9}/{@code X}/{@code V}
@@ -38,13 +38,13 @@ import java.util.concurrent.ConcurrentMap;
  * it contains: a mask with any {@code X} is TEXT mode; otherwise a mask with
  * a {@code V} is DECIMAL mode; otherwise (only {@code 9}s and literals) it
  * is DIGIT-CODE mode. Mixing {@code X} with {@code 9}/{@code V} is not
- * supported — a mask commits to one mode.
+ * supported, a mask commits to one mode.
  *
  * <h2>Overflow: {@code #}-fill</h2>
  * If a value does not fit the mask's capacity (more characters than TEXT
  * slots, more integer digits than DIGIT-CODE/DECIMAL's integer slots can
  * hold), the ENTIRE formatted field is replaced with a run of {@code #}
- * characters exactly as wide as the mask — the classic report-generator
+ * characters exactly as wide as the mask, the classic report-generator
  * convention of visibly flagging "this value doesn't fit" rather than
  * silently truncating it into something misleading.
  */
@@ -124,7 +124,7 @@ public final class PicFormat {
                         repeat = Integer.parseInt(mask.substring(i + 1, close));
                         i = close + 1;
                     } catch (NumberFormatException ignored) {
-                        // malformed "(...)" — treat '(' itself as a literal below
+                        // malformed "(...)", treat '(' itself as a literal below
                     }
                 }
             }
